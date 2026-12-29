@@ -1,0 +1,6 @@
+{
+  "name": "Buku Induk Siswa 2026/2027",
+  "description": "Aplikasi buku induk siswa real-time untuk kelas 1, 2, dan 3 jurusan DKV, KPR, dan TSM lengkap dengan status SMK, SANTRI, PINDAH SEKOLAH, DITERIMA SEKOLAH, notifikasi penting, rekapan tahunan, dan ekspor PDF.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

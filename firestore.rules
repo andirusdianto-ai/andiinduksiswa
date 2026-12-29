@@ -1,0 +1,423 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Hardened Global Primitives ---
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isVerified() && (
+        ('email' in request.auth.token && request.auth.token.email is string && request.auth.token.email.lower() == 'andi.rusdianto12@guru.smk.belajar.id') ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_-]+$');
+    }
+
+    function isValidStatus(s) {
+      return s in ['0', 'SMK', 'SANTRI', 'PINDAH SEKOLAH', 'DITERIMA SEKOLAH'];
+    }
+
+    function isValidJurusan(j) {
+      return j in ['DKV', 'KPR', 'TSM'];
+    }
+
+    function isValidTingkat(t) {
+      return t in [1, 2, 3];
+    }
+
+    // --- Validation Blueprints (Anti-Update-Gap) ---
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['uid', 'displayName', 'email', 'role', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'email', 'role', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 150
+        && data.role in ['admin', 'guru']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAcademicYear(data) {
+      return data.keys().hasAll(['id', 'code', 'label', 'ownerId', 'isActive', 'createdAt'])
+        && data.keys().hasOnly(['id', 'code', 'label', 'ownerId', 'isActive', 'createdAt'])
+        && isValidId(data.id)
+        && data.code is string && data.code.size() == 4 && data.code.matches('^[0-9]{4}$')
+        && data.label is string && data.label.size() >= 4 && data.label.size() <= 30
+        && isValidId(data.ownerId)
+        && data.isActive is bool
+        && data.createdAt is timestamp;
+    }
+
+    function isValidStudent(data) {
+      return data.keys().hasAll([
+          'id', 'tahunCode', 'no', 'keteranganAwal', 'namaLengkap', 'jk', 'nisn',
+          'tingkat', 'jurusan', 'rombel', 'kelas', 'noUrutSiswa', 'kodeJurusan',
+          'kompetensiDasar', 'nisin', 'keteranganAkhir', 'ownerId', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'tahunCode', 'no', 'keteranganAwal', 'namaLengkap', 'jk', 'nisn',
+          'tingkat', 'jurusan', 'rombel', 'kelas', 'noUrutSiswa', 'kodeJurusan',
+          'kompetensiDasar', 'nisin', 'keteranganAkhir', 'catatan', 'lastActivitySummary',
+          'ownerId', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.tahunCode is string && data.tahunCode.size() == 4 && data.tahunCode.matches('^[0-9]{4}$')
+        && data.no is int && data.no >= 1 && data.no <= 99999
+        && isValidStatus(data.keteranganAwal)
+        && data.namaLengkap is string && data.namaLengkap.size() >= 2 && data.namaLengkap.size() <= 120
+        && data.jk in ['L', 'P']
+        && data.nisn is string && data.nisn.size() >= 5 && data.nisn.size() <= 20 && data.nisn.matches('^[0-9]+$')
+        && isValidTingkat(data.tingkat)
+        && isValidJurusan(data.jurusan)
+        && data.rombel in ['I', 'II', 'III']
+        && data.kelas is string && data.kelas.size() >= 5 && data.kelas.size() <= 24 && data.kelas.matches('^(DKV|KPR|TSM)_(X|XI|XII)_(I|II|III)$')
+        && data.noUrutSiswa is string && data.noUrutSiswa.size() >= 1 && data.noUrutSiswa.size() <= 12 && data.noUrutSiswa.matches('^[0-9]+$')
+        && data.kodeJurusan is string && data.kodeJurusan.size() >= 1 && data.kodeJurusan.size() <= 12 && data.kodeJurusan.matches('^[0-9]+$')
+        && data.kompetensiDasar is string && data.kompetensiDasar.size() >= 1 && data.kompetensiDasar.size() <= 12 && data.kompetensiDasar.matches('^[0-9]+$')
+        && data.nisin is string && data.nisin.size() >= 3 && data.nisin.size() <= 40
+        && isValidStatus(data.keteranganAkhir)
+        && (!('catatan' in data) || data.catatan == null || (data.catatan is string && data.catatan.size() <= 300))
+        && (!('lastActivitySummary' in data) || data.lastActivitySummary == null || (data.lastActivitySummary is string && data.lastActivitySummary.size() <= 160))
+        && isValidId(data.ownerId)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidActivity(data) {
+      return data.keys().hasAll([
+          'id', 'studentId', 'studentName', 'kelas', 'tingkat', 'jurusan',
+          'tahunCode', 'category', 'priority', 'title', 'recordedByName', 'ownerId', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'studentId', 'studentName', 'nisin', 'kelas', 'tingkat', 'jurusan',
+          'tahunCode', 'category', 'priority', 'title', 'description', 'statusAfter',
+          'recordedByName', 'ownerId', 'createdAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.studentId)
+        && data.studentName is string && data.studentName.size() >= 1 && data.studentName.size() <= 120
+        && (!('nisin' in data) || (data.nisin is string && data.nisin.size() <= 40))
+        && data.kelas is string && data.kelas.size() >= 4 && data.kelas.size() <= 24
+        && isValidTingkat(data.tingkat)
+        && isValidJurusan(data.jurusan)
+        && data.tahunCode is string && data.tahunCode.size() == 4 && data.tahunCode.matches('^[0-9]{4}$')
+        && data.category in [
+          'Presensi', 'Perizinan', 'Santri & Asrama', 'Akademik & PKL',
+          'Perubahan Status', 'Mutasi & Penerimaan', 'Kedisiplinan'
+        ]
+        && data.priority in ['biasa', 'penting', 'darurat']
+        && data.title is string && data.title.size() >= 2 && data.title.size() <= 120
+        && (!('description' in data) || (data.description is string && data.description.size() <= 500))
+        && (!('statusAfter' in data) || isValidStatus(data.statusAfter))
+        && data.recordedByName is string && data.recordedByName.size() >= 1 && data.recordedByName.size() <= 100
+        && isValidId(data.ownerId)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidNotification(data) {
+      return data.keys().hasAll([
+          'id', 'studentId', 'studentName', 'kelas', 'jurusan', 'priority',
+          'title', 'message', 'isRead', 'ownerId', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'activityId', 'studentId', 'studentName', 'kelas', 'jurusan', 'priority',
+          'title', 'message', 'isRead', 'ownerId', 'createdAt'
+        ])
+        && isValidId(data.id)
+        && (!('activityId' in data) || (data.activityId is string && data.activityId.size() <= 128))
+        && isValidId(data.studentId)
+        && data.studentName is string && data.studentName.size() >= 1 && data.studentName.size() <= 120
+        && data.kelas is string && data.kelas.size() <= 24
+        && isValidJurusan(data.jurusan)
+        && data.priority in ['penting', 'darurat', 'info']
+        && data.title is string && data.title.size() >= 2 && data.title.size() <= 140
+        && data.message is string && data.message.size() >= 1 && data.message.size() <= 400
+        && data.isRead is bool
+        && isValidId(data.ownerId)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidAnnualRecap(data) {
+      return data.keys().hasAll([
+          'id', 'tahunCode', 'tahunLabel', 'snapshotName', 'totalSiswa', 'totalL', 'totalP',
+          'byJurusan', 'byTingkat', 'byStatus', 'totalAktivitas', 'totalPenting',
+          'createdByName', 'ownerId', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'tahunCode', 'tahunLabel', 'snapshotName', 'notes', 'totalSiswa', 'totalL', 'totalP',
+          'byJurusan', 'byTingkat', 'byStatus', 'totalAktivitas', 'totalPenting',
+          'createdByName', 'ownerId', 'createdAt'
+        ])
+        && isValidId(data.id)
+        && data.tahunCode is string && data.tahunCode.size() == 4 && data.tahunCode.matches('^[0-9]{4}$')
+        && data.tahunLabel is string && data.tahunLabel.size() >= 4 && data.tahunLabel.size() <= 30
+        && data.snapshotName is string && data.snapshotName.size() >= 2 && data.snapshotName.size() <= 120
+        && (!('notes' in data) || (data.notes is string && data.notes.size() <= 400))
+        && data.totalSiswa is int && data.totalSiswa >= 0 && data.totalSiswa <= 100000
+        && data.totalL is int && data.totalL >= 0 && data.totalL <= 100000
+        && data.totalP is int && data.totalP >= 0 && data.totalP <= 100000
+        && data.byJurusan is map && data.byJurusan.keys().hasOnly(['DKV', 'KPR', 'TSM'])
+          && data.byJurusan.DKV is int && data.byJurusan.KPR is int && data.byJurusan.TSM is int
+        && data.byTingkat is map && data.byTingkat.keys().hasOnly(['1', '2', '3'])
+          && data.byTingkat['1'] is int && data.byTingkat['2'] is int && data.byTingkat['3'] is int
+        && data.byStatus is map && data.byStatus.keys().hasOnly(['0', 'SMK', 'SANTRI', 'PINDAH SEKOLAH', 'DITERIMA SEKOLAH'])
+          && data.byStatus['0'] is int && data.byStatus.SMK is int && data.byStatus.SANTRI is int
+          && data.byStatus['PINDAH SEKOLAH'] is int && data.byStatus['DITERIMA SEKOLAH'] is int
+        && data.totalAktivitas is int && data.totalAktivitas >= 0 && data.totalAktivitas <= 1000000
+        && data.totalPenting is int && data.totalPenting >= 0 && data.totalPenting <= 1000000
+        && data.createdByName is string && data.createdByName.size() >= 1 && data.createdByName.size() <= 100
+        && isValidId(data.ownerId)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidSkDocument(data) {
+      return data.keys().hasAll([
+          'id', 'templateKey', 'bidang', 'nomorSk', 'judul', 'tentang', 'periode', 'status',
+          'namaSekolah', 'namaYayasan', 'alamatSekolah', 'tempatDitetapkan', 'tanggalDitetapkan',
+          'jabatanPenandatangan', 'namaPenandatangan', 'nipPenandatangan', 'menimbang',
+          'mengingat', 'memperhatikan', 'menetapkan', 'tembusan', 'lampiranTitle', 'lampiranJson',
+          'ownerId', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'templateKey', 'bidang', 'nomorSk', 'judul', 'tentang', 'periode', 'status',
+          'namaSekolah', 'namaYayasan', 'alamatSekolah', 'tempatDitetapkan', 'tanggalDitetapkan',
+          'jabatanPenandatangan', 'namaPenandatangan', 'nipPenandatangan', 'menimbang',
+          'mengingat', 'memperhatikan', 'menetapkan', 'tembusan', 'lampiranTitle', 'lampiranJson',
+          'lampiran2Title', 'lampiran2Json',
+          'ownerId', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.templateKey is string && data.templateKey.size() >= 1 && data.templateKey.size() <= 80 && data.templateKey.matches('^[a-z0-9_]+$')
+        && data.bidang in ['kurikulum', 'kesiswaan', 'manajemen', 'kepegawaian']
+        && data.nomorSk is string && data.nomorSk.size() >= 2 && data.nomorSk.size() <= 120
+        && data.judul is string && data.judul.size() >= 4 && data.judul.size() <= 200
+        && data.tentang is string && data.tentang.size() >= 4 && data.tentang.size() <= 300
+        && data.periode is string && data.periode.size() >= 4 && data.periode.size() <= 80
+        && data.status in ['draf', 'diterbitkan']
+        && data.namaSekolah is string && data.namaSekolah.size() >= 2 && data.namaSekolah.size() <= 160
+        && data.namaYayasan is string && data.namaYayasan.size() <= 160
+        && data.alamatSekolah is string && data.alamatSekolah.size() <= 250
+        && data.tempatDitetapkan is string && data.tempatDitetapkan.size() >= 1 && data.tempatDitetapkan.size() <= 80
+        && data.tanggalDitetapkan is string && data.tanggalDitetapkan.size() >= 4 && data.tanggalDitetapkan.size() <= 40
+        && data.jabatanPenandatangan is string && data.jabatanPenandatangan.size() >= 2 && data.jabatanPenandatangan.size() <= 100
+        && data.namaPenandatangan is string && data.namaPenandatangan.size() <= 120
+        && data.nipPenandatangan is string && data.nipPenandatangan.size() <= 60
+        && data.menimbang is string && data.menimbang.size() >= 5 && data.menimbang.size() <= 4000
+        && data.mengingat is string && data.mengingat.size() >= 5 && data.mengingat.size() <= 5000
+        && data.memperhatikan is string && data.memperhatikan.size() <= 3000
+        && data.menetapkan is string && data.menetapkan.size() >= 5 && data.menetapkan.size() <= 5000
+        && data.tembusan is string && data.tembusan.size() <= 1000
+        && data.lampiranTitle is string && data.lampiranTitle.size() <= 200
+        && data.lampiranJson is string && data.lampiranJson.size() <= 15000
+        && (!('lampiran2Title' in data) || (data.lampiran2Title is string && data.lampiran2Title.size() <= 200))
+        && (!('lampiran2Json' in data) || (data.lampiran2Json is string && data.lampiran2Json.size() <= 15000))
+        && isValidId(data.ownerId)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // --- Collection: admins (read-only registry for RBAC checks) ---
+    match /admins/{adminUid} {
+      allow get: if isValidId(adminUid) && (isOwner(adminUid) || isAdmin());
+      allow list: if isAdmin();
+      allow write: if false;
+    }
+
+    // --- Collection: users (PII strictly isolated) ---
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isVerified()
+        && isValidId(userId)
+        && isValidUserProfile(incoming())
+        && isOwner(userId)
+        && incoming().uid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (incoming().role == 'guru' || isAdmin());
+      allow update: if isVerified()
+        && isValidId(userId)
+        && isValidUserProfile(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (isOwner(userId) && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt'])) ||
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'role', 'updatedAt']))
+        );
+      allow delete: if false;
+    }
+
+    // --- Collection: academic_years ---
+    match /academic_years/{yearId} {
+      allow get: if isValidId(yearId) && isSignedIn() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.ownerId == request.auth.uid || isAdmin());
+      allow create: if isVerified()
+        && isValidId(yearId)
+        && isValidAcademicYear(incoming())
+        && incoming().id == yearId
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update: if isVerified()
+        && isValidId(yearId)
+        && isValidAcademicYear(incoming())
+        && (existing().ownerId == request.auth.uid || isAdmin())
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['label', 'isActive']);
+      allow delete: if isVerified()
+        && isValidId(yearId)
+        && (existing().ownerId == request.auth.uid || isAdmin());
+    }
+
+    // --- Collection: students ---
+    match /students/{studentId} {
+      allow get: if isValidId(studentId) && isSignedIn() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.ownerId == request.auth.uid || isAdmin());
+      allow create: if isVerified()
+        && isValidId(studentId)
+        && isValidStudent(incoming())
+        && incoming().id == studentId
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified()
+        && isValidId(studentId)
+        && isValidStudent(incoming())
+        && (existing().ownerId == request.auth.uid || isAdmin())
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && (!('createdAt' in existing()) || incoming().createdAt == existing().createdAt)
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'tahunCode', 'no', 'keteranganAwal', 'namaLengkap', 'jk', 'nisn',
+          'tingkat', 'jurusan', 'rombel', 'kelas', 'noUrutSiswa', 'kodeJurusan',
+          'kompetensiDasar', 'nisin', 'keteranganAkhir', 'catatan', 'lastActivitySummary', 'updatedAt'
+        ]);
+      allow delete: if isVerified()
+        && isValidId(studentId)
+        && (existing().ownerId == request.auth.uid || isAdmin());
+    }
+
+    // --- Collection: activities (Real-time Student Activity Logs) ---
+    match /activities/{activityId} {
+      allow get: if isValidId(activityId) && isSignedIn() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.ownerId == request.auth.uid || isAdmin());
+      allow create: if isVerified()
+        && isValidId(activityId)
+        && isValidActivity(incoming())
+        && incoming().id == activityId
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isVerified()
+        && isValidId(activityId)
+        && (existing().ownerId == request.auth.uid || isAdmin());
+    }
+
+    // --- Collection: notifications (Real-time Important Activity Alerts) ---
+    match /notifications/{notificationId} {
+      allow get: if isValidId(notificationId) && isSignedIn() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.ownerId == request.auth.uid || isAdmin());
+      allow create: if isVerified()
+        && isValidId(notificationId)
+        && isValidNotification(incoming())
+        && incoming().id == notificationId
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update: if isVerified()
+        && isValidId(notificationId)
+        && isValidNotification(incoming())
+        && (existing().ownerId == request.auth.uid || isAdmin())
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['isRead']);
+      allow delete: if isVerified()
+        && isValidId(notificationId)
+        && (existing().ownerId == request.auth.uid || isAdmin());
+    }
+
+    // --- Collection: annual_recaps (Yearly Archive Snapshots) ---
+    match /annual_recaps/{recapId} {
+      allow get: if isValidId(recapId) && isSignedIn() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.ownerId == request.auth.uid || isAdmin());
+      allow create: if isVerified()
+        && isValidId(recapId)
+        && isValidAnnualRecap(incoming())
+        && incoming().id == recapId
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update: if isVerified()
+        && isValidId(recapId)
+        && isValidAnnualRecap(incoming())
+        && (existing().ownerId == request.auth.uid || isAdmin())
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['snapshotName', 'notes']);
+      allow delete: if isVerified()
+        && isValidId(recapId)
+        && (existing().ownerId == request.auth.uid || isAdmin());
+    }
+
+    // --- Collection: sk_documents (SK Kepala Sekolah / Yayasan 2026) ---
+    match /sk_documents/{skId} {
+      allow get: if isValidId(skId) && isSignedIn() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.ownerId == request.auth.uid || isAdmin());
+      allow create: if isVerified()
+        && isValidId(skId)
+        && isValidSkDocument(incoming())
+        && incoming().id == skId
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified()
+        && isValidId(skId)
+        && isValidSkDocument(incoming())
+        && (existing().ownerId == request.auth.uid || isAdmin())
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && (!('createdAt' in existing()) || incoming().createdAt == existing().createdAt)
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'templateKey', 'bidang', 'nomorSk', 'judul', 'tentang', 'periode', 'status',
+          'namaSekolah', 'namaYayasan', 'alamatSekolah', 'tempatDitetapkan', 'tanggalDitetapkan',
+          'jabatanPenandatangan', 'namaPenandatangan', 'nipPenandatangan', 'menimbang',
+          'mengingat', 'memperhatikan', 'menetapkan', 'tembusan', 'lampiranTitle', 'lampiranJson',
+          'lampiran2Title', 'lampiran2Json',
+          'updatedAt'
+        ]);
+      allow delete: if isVerified()
+        && isValidId(skId)
+        && (existing().ownerId == request.auth.uid || isAdmin());
+    }
+  }
+}
