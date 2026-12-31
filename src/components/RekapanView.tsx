@@ -25,7 +25,7 @@ import {
   JURUSAN_OPTIONS,
   STATUS_OPTIONS,
 } from '../lib/constants';
-import { exportRekapanTahunanPDF } from '../lib/pdfExport';
+import { exportRekapanTahunanPDF, type PdfMasterInfo } from '../lib/pdfExport';
 
 interface RekapanViewProps {
   activeYearCode: string;
@@ -33,6 +33,7 @@ interface RekapanViewProps {
   students: Student[];
   activities: ActivityLog[];
   recaps: AnnualRecap[];
+  masterInfo?: PdfMasterInfo;
   onSelectYear: (code: string) => void;
   onSaveSnapshot: (params: {
     tahunCode: string;
@@ -50,6 +51,7 @@ export function RekapanView({
   students,
   activities,
   recaps,
+  masterInfo,
   onSelectYear,
   onSaveSnapshot,
   onDeleteRecap,
@@ -75,7 +77,7 @@ export function RekapanView({
   );
 
   const majorChartData = useMemo(() => {
-    return (['TSM', 'DKV', 'KPR'] as Jurusan[]).map((j) => {
+    return (['DKV', 'KPR', 'TSM'] as Jurusan[]).map((j) => {
       const list = yearStudents.filter((s) => s.jurusan === j);
       return {
         jurusan: j,
@@ -154,6 +156,7 @@ export function RekapanView({
                 students: yearStudents,
                 activities,
                 recaps,
+                masterInfo,
               })
             }
             className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-[#1E40AF] hover:bg-blue-800 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
@@ -316,9 +319,9 @@ export function RekapanView({
               <thead>
                 <tr className="bg-[#FFEB3B] text-slate-900 h-9">
                   <th className="px-3 text-left font-bold">Keterangan</th>
-                  <th className="px-2 text-center font-bold">TSM</th>
                   <th className="px-2 text-center font-bold">DKV</th>
                   <th className="px-2 text-center font-bold">KPR</th>
+                  <th className="px-2 text-center font-bold">TSM</th>
                   <th className="px-3 text-center font-bold">Total</th>
                 </tr>
               </thead>
@@ -332,13 +335,13 @@ export function RekapanView({
                           {st === '0' ? '0 (Belum Ditetapkan)' : st}
                         </td>
                         <td className="px-2 text-center font-mono tabular-nums">
-                          {list.filter((s) => s.jurusan === 'TSM').length}
-                        </td>
-                        <td className="px-2 text-center font-mono tabular-nums">
                           {list.filter((s) => s.jurusan === 'DKV').length}
                         </td>
                         <td className="px-2 text-center font-mono tabular-nums">
                           {list.filter((s) => s.jurusan === 'KPR').length}
+                        </td>
+                        <td className="px-2 text-center font-mono tabular-nums">
+                          {list.filter((s) => s.jurusan === 'TSM').length}
                         </td>
                         <td className="px-3 text-center font-mono font-bold tabular-nums text-slate-900">
                           {list.length}

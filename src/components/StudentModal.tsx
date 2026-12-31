@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
-import { AlertTriangle, X } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { AlertTriangle, Check, Flag, Plus, X } from 'lucide-react';
 import type {
   JenisKelamin,
   Jurusan,
@@ -10,15 +10,22 @@ import type {
 } from '../types/induk';
 import {
   formatKelasCode,
+  formatKelasTingkatJurusanLabel,
   formatNisin,
   getJurusanMeta,
   JURUSAN_OPTIONS,
+  makeTingkatJurusanKey,
   ROMBEL_OPTIONS,
   STATUS_OPTIONS,
   TINGKAT_OPTIONS,
 } from '../lib/constants';
 import { findMatchingDuplicates } from '../lib/duplicates';
-import { computeNumberingSummary } from '../lib/numbering';
+import {
+  computeNumberingSummary,
+  isHigherThanSequenceLast,
+  parseNisinInput,
+  parsePositiveInt,
+} from '../lib/numbering';
 import type { StudentFormInput } from '../lib/firestoreService';
 
 export interface StudentPreset {
@@ -40,6 +47,7 @@ interface StudentModalProps {
   editingStudent: Student | null;
   preset?: StudentPreset | null;
   existingStudents: Student[];
+  kompetensiOverrides?: Partial<Record<Jurusan, string>>;
   onClose: () => void;
   onSubmit: (input: StudentFormInput, editing: Student | null) => Promise<void>;
 }
@@ -53,6 +61,7 @@ export function StudentModal({
   editingStudent,
   preset,
   existingStudents,
+  kompetensiOverrides,
   onClose,
   onSubmit,
 }: StudentModalProps) {
@@ -66,20 +75,45 @@ export function StudentModal({
   const [noUrutSiswa, setNoUrutSiswa] = useState(nextNoUrut);
   const [kodeJurusan, setKodeJurusan] = useState(nextKodeJurusan);
   const [kompetensiDasar, setKompetensiDasar] = useState('017');
+  const [directNisin, setDirectNisin] = useState('');
+  const [autoFollowClass, setAutoFollowClass] = useState(true);
   const [keteranganAwal, setKeteranganAwal] = useState<KeteranganStatus>('SMK');
   const [keteranganAkhir, setKeteranganAkhir] = useState<KeteranganStatus>('SMK');
   const [catatan, setCatatan] = useState('');
   const [saving, setSaving] = useState(false);
+  const [savingMode, setSavingMode] = useState<'close' | 'continue'>('close');
   const [error, setError] = useState<string | null>(null);
+  const [lastSavedNotice, setLastSavedNotice] = useState<string | null>(null);
+  const nameInputRef = useRef<HTMLInputElement>(null);
+  const wasOpenRef = useRef(false);
 
   const numbering = useMemo(
     () => computeNumberingSummary(existingStudents),
     [existingStudents]
   );
 
+  function getGroupKD(j: Jurusan, statKD?: string): string {
+    return (
+      statKD ||
+      kompetensiOverrides?.[j] ||
+      getJurusanMeta(j).defaultKompetensi
+    );
+  }
+
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      wasOpenRef.current = false;
+      return;
+    }
+    if (wasOpenRef.current && !editingStudent) {
+      // Avoid resetting typed fields if Firestore refreshes while user is adding a student
+      return;
+    }
+    wasOpenRef.current = true;
     setError(null);
+    setLastSavedNotice(null);
+    setDirectNisin('');
+
     if (editingStudent) {
       setNo(editingStudent.no);
       setNamaLengkap(editingStudent.namaLengkap);
@@ -94,51 +128,113 @@ export function StudentModal({
       setKeteranganAwal(editingStudent.keteranganAwal);
       setKeteranganAkhir(editingStudent.keteranganAkhir);
       setCatatan(editingStudent.catatan || '');
+      setAutoFollowClass(false);
     } else if (preset) {
-      const kd = preset.kompetensiDasar ?? getJurusanMeta(preset.jurusan).defaultKompetensi;
-      setNo(preset.no ?? nextNo);
+      const grpStat = numbering.byTingkatJurusanMap.get(
+        makeTingkatJurusanKey(preset.tingkat, preset.jurusan)
+      );
+      const kd =
+        preset.kompetensiDasar ??
+        getGroupKD(preset.jurusan, grpStat?.lastKompetensiDasar);
+      setNo(preset.no ?? grpStat?.nextNo ?? nextNo);
       setNamaLengkap('');
       setJk('L');
       setNisn('');
       setTingkat(preset.tingkat);
       setJurusan(preset.jurusan);
       setRombel(preset.rombel);
-      setNoUrutSiswa(preset.noUrutSiswa ?? nextNoUrut);
-      setKodeJurusan(preset.kodeJurusan ?? nextKodeJurusan);
+      setNoUrutSiswa(preset.noUrutSiswa ?? grpStat?.nextNoUrut ?? nextNoUrut);
+      setKodeJurusan(preset.kodeJurusan ?? grpStat?.nextKodeJurusan ?? nextKodeJurusan);
       setKompetensiDasar(kd);
       setKeteranganAwal('SMK');
       setKeteranganAkhir('SMK');
       setCatatan('');
+      setAutoFollowClass(!(preset.noUrutSiswa || preset.kodeJurusan));
     } else {
-      setNo(nextNo);
+      const defaultTingkat: Tingkat = 1;
+      const defaultJurusan: Jurusan = 'DKV';
+      const grpStat = numbering.byTingkatJurusanMap.get(
+        makeTingkatJurusanKey(defaultTingkat, defaultJurusan)
+      );
+      setNo(grpStat?.nextNo ?? nextNo);
       setNamaLengkap('');
       setJk('L');
       setNisn('');
-      setTingkat(1);
-      setJurusan('TSM');
+      setTingkat(defaultTingkat);
+      setJurusan(defaultJurusan);
       setRombel('I');
-      setNoUrutSiswa(nextNoUrut);
-      setKodeJurusan(nextKodeJurusan);
-      setKompetensiDasar('017');
+      setNoUrutSiswa(grpStat?.nextNoUrut ?? nextNoUrut);
+      setKodeJurusan(grpStat?.nextKodeJurusan ?? nextKodeJurusan);
+      setKompetensiDasar(getGroupKD(defaultJurusan, grpStat?.lastKompetensiDasar));
       setKeteranganAwal('SMK');
       setKeteranganAkhir('SMK');
       setCatatan('');
+      setAutoFollowClass(true);
     }
-  }, [open, editingStudent, preset, nextNo, nextNoUrut, nextKodeJurusan]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, editingStudent, preset]);
 
   if (!open) return null;
+
+  function syncNumbersForGroup(nextTingkat: Tingkat, nextJurusan: Jurusan) {
+    const stat = numbering.byTingkatJurusanMap.get(
+      makeTingkatJurusanKey(nextTingkat, nextJurusan)
+    );
+    if (stat) {
+      setNoUrutSiswa(stat.nextNoUrut);
+      setKodeJurusan(stat.nextKodeJurusan);
+      setKompetensiDasar(getGroupKD(nextJurusan, stat.lastKompetensiDasar));
+    } else {
+      setKompetensiDasar(getGroupKD(nextJurusan));
+    }
+    setDirectNisin('');
+  }
+
+  function handleTingkatChange(next: Tingkat) {
+    setTingkat(next);
+    if (!editingStudent && autoFollowClass) {
+      syncNumbersForGroup(next, jurusan);
+    }
+  }
 
   function handleJurusanChange(next: Jurusan) {
     setJurusan(next);
     if (!editingStudent) {
-      setKompetensiDasar(getJurusanMeta(next).defaultKompetensi);
+      if (autoFollowClass) {
+        syncNumbersForGroup(tingkat, next);
+      } else {
+        setKompetensiDasar(
+          kompetensiOverrides?.[next] ?? getJurusanMeta(next).defaultKompetensi
+        );
+      }
     }
   }
 
+  function handleDirectNisinChange(raw: string) {
+    setDirectNisin(raw);
+    const parsed = parseNisinInput(raw);
+    if (!parsed) return;
+    setAutoFollowClass(false);
+    if (parsed.noUrutSiswa !== undefined) setNoUrutSiswa(parsed.noUrutSiswa);
+    if (parsed.kodeJurusan !== undefined) setKodeJurusan(parsed.kodeJurusan);
+    if (parsed.kompetensiDasar !== undefined) setKompetensiDasar(parsed.kompetensiDasar);
+  }
+
+  function nudgeNisinPlusOne() {
+    setAutoFollowClass(false);
+    const nextUrut = String(parsePositiveInt(noUrutSiswa) + 1);
+    const nextKode = String(parsePositiveInt(kodeJurusan) + 1);
+    setNoUrutSiswa(nextUrut);
+    setKodeJurusan(nextKode);
+    setDirectNisin('');
+  }
+
   const previewKelas = formatKelasCode(jurusan, tingkat, rombel);
+  const previewGroupLabel = formatKelasTingkatJurusanLabel(tingkat, jurusan);
   const previewNisin = formatNisin(noUrutSiswa, kodeJurusan, kompetensiDasar);
-  const selectedJurusanStat = numbering.byJurusanMap.get(jurusan);
-  const selectedKelasStat = numbering.byKelasMap.get(previewKelas);
+  const selectedGroupStat = numbering.byTingkatJurusanMap.get(
+    makeTingkatJurusanKey(tingkat, jurusan)
+  );
 
   const { nameMatches, nisnMatches, nisinMatches, noUrutMatches } = findMatchingDuplicates(
     existingStudents,
@@ -149,34 +245,42 @@ export function StudentModal({
     editingStudent?.id
   );
 
+  const isNewEndNisin =
+    nisinMatches.length === 0 &&
+    isHigherThanSequenceLast(noUrutSiswa, kodeJurusan, selectedGroupStat);
+
   const hasAnyWarning =
     nameMatches.length > 0 || nisnMatches.length > 0 || nisinMatches.length > 0;
 
   function applyGlobalNext() {
+    setAutoFollowClass(false);
     setNo(numbering.globalNextNo);
     setNoUrutSiswa(numbering.globalNextNoUrut);
     setKodeJurusan(numbering.globalNextKodeJurusan);
-    setKompetensiDasar(getJurusanMeta(jurusan).defaultKompetensi);
+    setKompetensiDasar(getGroupKD(jurusan));
+    setDirectNisin('');
   }
 
-  function applyJurusanNext() {
-    if (!selectedJurusanStat) return;
-    setNoUrutSiswa(selectedJurusanStat.nextNoUrut);
-    setKodeJurusan(selectedJurusanStat.nextKodeJurusan);
-    setKompetensiDasar(selectedJurusanStat.lastKompetensiDasar);
+  function applyGroupNext() {
+    if (!selectedGroupStat) return;
+    setAutoFollowClass(true);
+    setNoUrutSiswa(selectedGroupStat.nextNoUrut);
+    setKodeJurusan(selectedGroupStat.nextKodeJurusan);
+    setKompetensiDasar(getGroupKD(jurusan, selectedGroupStat.lastKompetensiDasar));
+    setDirectNisin('');
   }
 
-  function applyKelasNext() {
-    if (!selectedKelasStat) return;
-    setNoUrutSiswa(selectedKelasStat.nextNoUrut);
-    setKodeJurusan(selectedKelasStat.nextKodeJurusan);
-    setKompetensiDasar(selectedKelasStat.lastKompetensiDasar);
-  }
-
-  async function handleFormSubmit(e: FormEvent) {
-    e.preventDefault();
+  async function submitWithMode(mode: 'close' | 'continue') {
     setSaving(true);
+    setSavingMode(mode);
     setError(null);
+    const savedName = namaLengkap.trim();
+    const savedNisin = previewNisin;
+    const savedGroup = previewGroupLabel;
+    const currNo = no;
+    const currUrutNum = parsePositiveInt(noUrutSiswa);
+    const currKodeNum = parsePositiveInt(kodeJurusan);
+
     try {
       await onSubmit(
         {
@@ -197,12 +301,40 @@ export function StudentModal({
         },
         editingStudent
       );
-      onClose();
+
+      if (mode === 'continue' && !editingStudent) {
+        const nextUrutAfter = Math.max(
+          currUrutNum + 1,
+          parsePositiveInt(selectedGroupStat?.nextNoUrut)
+        );
+        const nextKodeAfter = Math.max(
+          currKodeNum + 1,
+          parsePositiveInt(selectedGroupStat?.nextKodeJurusan)
+        );
+        setNo(Math.max(currNo + 1, numbering.globalNextNo));
+        setNamaLengkap('');
+        setNisn('');
+        setCatatan('');
+        setDirectNisin('');
+        setNoUrutSiswa(String(nextUrutAfter));
+        setKodeJurusan(String(nextKodeAfter));
+        setLastSavedNotice(
+          `Tersimpan: ${savedName} (${savedGroup} · ${savedNisin}) — siap input nomor berikutnya.`
+        );
+        window.setTimeout(() => nameInputRef.current?.focus(), 60);
+      } else {
+        onClose();
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Gagal menyimpan data siswa.');
     } finally {
       setSaving(false);
     }
+  }
+
+  async function handleFormSubmit(e: FormEvent) {
+    e.preventDefault();
+    await submitWithMode('close');
   }
 
   return (
@@ -219,7 +351,7 @@ export function StudentModal({
               {editingStudent ? 'Edit Data Siswa Induk' : 'Tambah Siswa ke Buku Induk'}
             </h2>
             <p className="text-xs text-slate-500 mt-0.5 font-mono tabular-nums">
-              Kelas: {previewKelas} · NISIN: {previewNisin}
+              {previewGroupLabel} ({previewKelas}) · NISIN: {previewNisin}
             </p>
           </div>
           <button
@@ -239,6 +371,23 @@ export function StudentModal({
             </div>
           )}
 
+          {lastSavedNotice && (
+            <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-xs text-emerald-900 flex items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-1.5 font-medium">
+                <Check className="w-4 h-4 text-[#047857] shrink-0" />
+                {lastSavedNotice}
+              </span>
+              <button
+                type="button"
+                onClick={() => setLastSavedNotice(null)}
+                className="text-emerald-700 hover:text-emerald-950 cursor-pointer"
+                aria-label="Tutup pemberitahuan"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
+
           {hasAnyWarning && (
             <div className="p-3.5 rounded-lg bg-amber-50 border border-amber-300 text-xs text-amber-950 space-y-1.5">
               <div className="flex items-center gap-2 font-bold">
@@ -247,8 +396,14 @@ export function StudentModal({
               </div>
               {nameMatches.length > 0 && (
                 <p>
-                  • <span className="font-semibold">Nama siswa</span> sudah terdaftar pada:{' '}
-                  {nameMatches.map((m) => `${m.namaLengkap} (${m.kelas} · NISIN ${m.nisin})`).join(', ')}.
+                  • <span className="font-semibold">Nama ganda terdeteksi</span> — sudah terdaftar pada:{' '}
+                  {nameMatches
+                    .map(
+                      (m) =>
+                        `${m.namaLengkap} (${formatKelasTingkatJurusanLabel(m.tingkat, m.jurusan)} · NISIN ${m.nisin})`
+                    )
+                    .join(', ')}
+                  . Tetap bisa disimpan jika siswa berbeda dan akan otomatis ditandai di Buku Induk.
                 </p>
               )}
               {nisnMatches.length > 0 && (
@@ -298,6 +453,7 @@ export function StudentModal({
                 Nama Lengkap
               </label>
               <input
+                ref={nameInputRef}
                 type="text"
                 value={namaLengkap}
                 onChange={(e) => setNamaLengkap(e.target.value)}
@@ -313,7 +469,14 @@ export function StudentModal({
               />
               {nameMatches.length > 0 && (
                 <p className="mt-1 text-xs font-medium text-amber-800">
-                  Nama peserta ini sudah terdata ({nameMatches.map((m) => `${m.kelas} · ${m.nisin}`).join(', ')}).
+                  Nama ganda terdeteksi (
+                  {nameMatches
+                    .map(
+                      (m) =>
+                        `${formatKelasTingkatJurusanLabel(m.tingkat, m.jurusan)} · ${m.nisin}`
+                    )
+                    .join(', ')}
+                  ) — akan otomatis ditandai.
                 </p>
               )}
             </div>
@@ -365,7 +528,7 @@ export function StudentModal({
               </label>
               <select
                 value={tingkat}
-                onChange={(e) => setTingkat(Number(e.target.value) as Tingkat)}
+                onChange={(e) => handleTingkatChange(Number(e.target.value) as Tingkat)}
                 className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-blue-600"
               >
                 {TINGKAT_OPTIONS.map((opt) => (
@@ -412,61 +575,81 @@ export function StudentModal({
           </div>
 
           <div className="p-4 rounded-lg bg-[#FEFCE8] border border-amber-200 space-y-3">
-            {/* Live last sequence info for selected Jurusan & Kelas */}
-            {!editingStudent && existingStudents.length > 0 && (
-              <div className="pb-2.5 border-b border-amber-200/80 flex flex-col gap-1.5 text-[11px] text-amber-950">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span>
-                    Terakhir Jurusan <strong className="font-mono">{jurusan}</strong>:{' '}
-                    {selectedJurusanStat?.lastNoUrut ? (
-                      <span className="font-mono tabular-nums">
-                        Urut {selectedJurusanStat.lastNoUrut} · Kode {selectedJurusanStat.lastKodeJurusan} · NISIN {selectedJurusanStat.lastNisin}
+            {/* Per-class last-number context & quick auto-follow controls */}
+            {selectedGroupStat && (
+              <div className="pb-2.5 border-b border-amber-200/80 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-950">
+                <div className="space-y-0.5 min-w-0">
+                  <div>
+                    Akhir No. Induk <strong>{previewGroupLabel}</strong>:{' '}
+                    {selectedGroupStat.lastNisin ? (
+                      <span className="font-mono font-semibold tabular-nums">
+                        {selectedGroupStat.lastNisin}
                       </span>
                     ) : (
                       <span className="text-amber-800">Belum ada data</span>
                     )}
-                  </span>
-                  {selectedJurusanStat && (
-                    <button
-                      type="button"
-                      onClick={applyJurusanNext}
-                      className="px-2 py-0.5 text-[11px] font-semibold bg-white hover:bg-amber-100 border border-amber-300 rounded text-amber-950 cursor-pointer whitespace-nowrap"
-                    >
-                      Lanjut {jurusan}: {selectedJurusanStat.nextNoUrut}/{selectedJurusanStat.nextKodeJurusan}
-                    </button>
-                  )}
-                </div>
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span>
-                    Terakhir Kelas <strong className="font-mono">{previewKelas}</strong>:{' '}
-                    {selectedKelasStat?.lastNoUrut ? (
-                      <span className="font-mono tabular-nums">
-                        Urut {selectedKelasStat.lastNoUrut} · Kode {selectedKelasStat.lastKodeJurusan} · NISIN {selectedKelasStat.lastNisin}
+                    {selectedGroupStat.lastStudentName && (
+                      <span className="text-amber-800/90">
+                        {' '}
+                        · {selectedGroupStat.lastStudentName}
                       </span>
-                    ) : (
-                      <span className="text-amber-800">Belum ada data di kelas ini</span>
                     )}
-                  </span>
-                  {selectedKelasStat ? (
-                    <button
-                      type="button"
-                      onClick={applyKelasNext}
-                      className="px-2 py-0.5 text-[11px] font-semibold bg-white hover:bg-amber-100 border border-amber-300 rounded text-amber-950 cursor-pointer whitespace-nowrap"
-                    >
-                      Lanjut {previewKelas}: {selectedKelasStat.nextNoUrut}/{selectedKelasStat.nextKodeJurusan}
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={applyGlobalNext}
-                      className="px-2 py-0.5 text-[11px] font-semibold bg-white hover:bg-amber-100 border border-amber-300 rounded text-amber-950 cursor-pointer whitespace-nowrap"
-                    >
-                      Lanjut Global: {numbering.globalNextNoUrut}/{numbering.globalNextKodeJurusan}
-                    </button>
+                  </div>
+                  {!editingStudent && (
+                    <label className="inline-flex items-center gap-1.5 text-[11px] text-amber-900 cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={autoFollowClass}
+                        onChange={(e) => {
+                          const checked = e.target.checked;
+                          setAutoFollowClass(checked);
+                          if (checked) syncNumbersForGroup(tingkat, jurusan);
+                        }}
+                        className="rounded border-amber-400 text-[#047857] focus:ring-emerald-600"
+                      />
+                      <span>Ikuti otomatis nomor berikutnya saat pindah kelas/jurusan</span>
+                    </label>
                   )}
                 </div>
+                {!editingStudent && (
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={nudgeNisinPlusOne}
+                      className="px-2 py-1 text-[11px] font-semibold bg-white hover:bg-amber-100 text-amber-950 border border-amber-300 rounded-md cursor-pointer whitespace-nowrap"
+                      title="Naikkan No Urut dan Kode Jurusan +1"
+                    >
+                      +1
+                    </button>
+                    <button
+                      type="button"
+                      onClick={applyGroupNext}
+                      className="px-2.5 py-1 text-[11px] font-semibold bg-[#047857] hover:bg-emerald-800 text-white rounded-md cursor-pointer whitespace-nowrap"
+                    >
+                      Lanjut: {selectedGroupStat.nextNisinPreview}
+                    </button>
+                  </div>
+                )}
               </div>
             )}
+
+            {/* Quick direct NO. INDUK (NISIN) input */}
+            <div className="flex flex-col sm:flex-row sm:items-center gap-2">
+              <label
+                htmlFor="direct-nisin-input"
+                className="text-[11px] font-semibold text-amber-950 whitespace-nowrap shrink-0"
+              >
+                Input / Tempel Cepat NISIN:
+              </label>
+              <input
+                id="direct-nisin-input"
+                type="text"
+                value={directNisin}
+                onChange={(e) => handleDirectNisinChange(e.target.value)}
+                placeholder={`Contoh: ${selectedGroupStat?.nextNisinPreview ?? '1050/409.111'} (otomatis terpecah)`}
+                className="flex-1 px-3 py-1.5 text-xs font-mono bg-white border border-amber-300 rounded-md focus:outline-none focus:ring-2 focus:ring-amber-500"
+              />
+            </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
               <div>
@@ -477,7 +660,11 @@ export function StudentModal({
                   type="text"
                   inputMode="numeric"
                   value={noUrutSiswa}
-                  onChange={(e) => setNoUrutSiswa(e.target.value.replace(/[^0-9]/g, '').slice(0, 12))}
+                  onChange={(e) => {
+                    setAutoFollowClass(false);
+                    setDirectNisin('');
+                    setNoUrutSiswa(e.target.value.replace(/[^0-9]/g, '').slice(0, 12));
+                  }}
                   required
                   className={`w-full px-3 py-1.5 text-sm font-mono tabular-nums bg-white border rounded-md focus:outline-none focus:ring-2 ${
                     noUrutMatches.length > 0
@@ -499,10 +686,23 @@ export function StudentModal({
                   type="text"
                   inputMode="numeric"
                   value={kodeJurusan}
-                  onChange={(e) => setKodeJurusan(e.target.value.replace(/[^0-9]/g, '').slice(0, 12))}
+                  onChange={(e) => {
+                    setAutoFollowClass(false);
+                    setDirectNisin('');
+                    setKodeJurusan(e.target.value.replace(/[^0-9]/g, '').slice(0, 12));
+                  }}
                   required
-                  className="w-full px-3 py-1.5 text-sm font-mono tabular-nums bg-white border border-amber-300 rounded-md focus:outline-none focus:ring-2 focus:ring-amber-500"
+                  className={`w-full px-3 py-1.5 text-sm font-mono tabular-nums bg-white border rounded-md focus:outline-none focus:ring-2 ${
+                    editingStudent && editingStudent.kodeJurusan !== kodeJurusan.trim()
+                      ? 'border-blue-500 ring-1 ring-blue-200 focus:ring-blue-600'
+                      : 'border-amber-300 focus:ring-amber-500'
+                  }`}
                 />
+                {editingStudent && editingStudent.kodeJurusan !== kodeJurusan.trim() && (
+                  <p className="mt-1 text-[10px] font-semibold text-blue-800 leading-tight">
+                    Diubah: {editingStudent.kodeJurusan} → {kodeJurusan || '0'}
+                  </p>
+                )}
               </div>
               <div>
                 <label className="block text-xs font-semibold text-slate-800 mb-1">
@@ -512,12 +712,23 @@ export function StudentModal({
                   type="text"
                   inputMode="numeric"
                   value={kompetensiDasar}
-                  onChange={(e) =>
-                    setKompetensiDasar(e.target.value.replace(/[^0-9]/g, '').slice(0, 12))
-                  }
+                  onChange={(e) => {
+                    setAutoFollowClass(false);
+                    setDirectNisin('');
+                    setKompetensiDasar(e.target.value.replace(/[^0-9]/g, '').slice(0, 12));
+                  }}
                   required
-                  className="w-full px-3 py-1.5 text-sm font-mono tabular-nums bg-white border border-amber-300 rounded-md focus:outline-none focus:ring-2 focus:ring-amber-500"
+                  className={`w-full px-3 py-1.5 text-sm font-mono tabular-nums bg-white border rounded-md focus:outline-none focus:ring-2 ${
+                    editingStudent && editingStudent.kompetensiDasar !== kompetensiDasar.trim()
+                      ? 'border-blue-500 ring-1 ring-blue-200 focus:ring-blue-600'
+                      : 'border-amber-300 focus:ring-amber-500'
+                  }`}
                 />
+                {editingStudent && editingStudent.kompetensiDasar !== kompetensiDasar.trim() && (
+                  <p className="mt-1 text-[10px] font-semibold text-blue-800 leading-tight">
+                    Diubah: {editingStudent.kompetensiDasar} → {kompetensiDasar || '0'}
+                  </p>
+                )}
               </div>
               <div>
                 <label className="block text-xs font-semibold text-slate-800 mb-1">
@@ -526,19 +737,77 @@ export function StudentModal({
                 <div
                   className={`px-3 py-1.5 text-sm font-mono font-semibold tabular-nums border rounded-md truncate ${
                     nisinMatches.length > 0
-                      ? 'bg-amber-200 border-amber-500 text-amber-950'
-                      : 'bg-amber-100/80 border-amber-300 text-slate-900'
+                      ? 'bg-red-100 border-red-400 text-red-950'
+                      : isNewEndNisin
+                        ? 'bg-emerald-100 border-emerald-400 text-emerald-950'
+                        : 'bg-amber-100/80 border-amber-300 text-slate-900'
                   }`}
                 >
                   {previewNisin}
                 </div>
-                {nisinMatches.length > 0 && (
+                {nisinMatches.length > 0 ? (
                   <p className="mt-1 text-[10px] font-bold text-red-800 leading-tight">
-                    Nomor Induk sama dengan: {nisinMatches.map((m) => `${m.namaLengkap} (${m.kelas})`).join(', ')}
+                    Duplikat: {nisinMatches.map((m) => `${m.namaLengkap} (${m.kelas})`).join(', ')}
+                  </p>
+                ) : isNewEndNisin ? (
+                  <p className="mt-1 inline-flex items-center gap-1 text-[10px] font-bold text-[#047857] leading-tight">
+                    <Flag className="w-2.5 h-2.5 shrink-0" />
+                    Akhir baru {previewGroupLabel}
+                  </p>
+                ) : (
+                  <p className="mt-1 text-[10px] font-medium text-slate-600 leading-tight">
+                    Nomor baru (sisipan di bawah akhir)
                   </p>
                 )}
               </div>
             </div>
+
+            {/* Live change summary for Kode Jurusan / Kompetensi Dasar */}
+            {(() => {
+              const masterKD =
+                kompetensiOverrides?.[jurusan] ?? getJurusanMeta(jurusan).defaultKompetensi;
+              const kdDiffersFromMaster = kompetensiDasar.trim() !== masterKD;
+              const editKodeChanged =
+                Boolean(editingStudent) && editingStudent!.kodeJurusan !== kodeJurusan.trim();
+              const editKdChanged =
+                Boolean(editingStudent) && editingStudent!.kompetensiDasar !== kompetensiDasar.trim();
+
+              if (!editKodeChanged && !editKdChanged && !kdDiffersFromMaster) return null;
+
+              return (
+                <div className="pt-2.5 border-t border-amber-200/80 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                  <div className="space-y-0.5 min-w-0">
+                    {(editKodeChanged || editKdChanged) && editingStudent && (
+                      <div className="text-blue-900 font-medium">
+                        Perubahan tercatat otomatis ke Riwayat Aktivitas &amp; Notifikasi:{' '}
+                        <span className="font-mono font-semibold">
+                          {editingStudent.nisin} → {previewNisin}
+                        </span>
+                      </div>
+                    )}
+                    {kdDiffersFromMaster && (
+                      <div className="text-amber-900">
+                        KD saat ini (<span className="font-mono font-semibold">{kompetensiDasar || '0'}</span>) berbeda dari kode Master Data{' '}
+                        <strong>{jurusan}</strong> (<span className="font-mono font-semibold">{masterKD}</span>).
+                      </div>
+                    )}
+                  </div>
+                  {kdDiffersFromMaster && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAutoFollowClass(false);
+                        setDirectNisin('');
+                        setKompetensiDasar(masterKD);
+                      }}
+                      className="px-2.5 py-1 text-[11px] font-semibold bg-blue-50 hover:bg-blue-100 text-[#1E40AF] border border-blue-200 rounded-md cursor-pointer whitespace-nowrap shrink-0"
+                    >
+                      Pakai KD {jurusan} ({masterKD})
+                    </button>
+                  )}
+                </div>
+              );
+            })()}
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -590,20 +859,35 @@ export function StudentModal({
             />
           </div>
 
-          <div className="flex items-center justify-end gap-3 pt-4 border-t border-slate-200">
+          <div className="flex flex-wrap items-center justify-end gap-2.5 pt-4 border-t border-slate-200">
             <button
               type="button"
               onClick={onClose}
               className="px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100 rounded-lg transition-colors cursor-pointer"
             >
-              Batal
+              {lastSavedNotice ? 'Selesai & Tutup' : 'Batal'}
             </button>
+            {!editingStudent && (
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => void submitWithMode('continue')}
+                className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-semibold text-[#047857] bg-emerald-50 hover:bg-emerald-100 border border-emerald-300 rounded-lg disabled:opacity-60 transition-colors cursor-pointer"
+              >
+                <Plus className="w-4 h-4" />
+                {saving && savingMode === 'continue' ? 'Menyimpan...' : 'Simpan & Tambah Lagi'}
+              </button>
+            )}
             <button
               type="submit"
               disabled={saving}
               className="px-5 py-2 text-sm font-semibold text-white bg-[#1E40AF] hover:bg-blue-800 rounded-lg disabled:opacity-60 transition-colors cursor-pointer"
             >
-              {saving ? 'Menyimpan...' : editingStudent ? 'Simpan Perubahan' : 'Simpan ke Buku Induk'}
+              {saving && savingMode === 'close'
+                ? 'Menyimpan...'
+                : editingStudent
+                  ? 'Simpan Perubahan'
+                  : 'Simpan ke Buku Induk'}
             </button>
           </div>
         </form>

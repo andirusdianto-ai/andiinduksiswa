@@ -17,9 +17,11 @@ import type {
 import {
   ACTIVITY_CATEGORIES,
   formatDateTimeID,
+  formatRecorderName,
   getJurusanMeta,
   getStatusMeta,
   PRIORITY_META,
+  SCHOOL_NAME,
   STATUS_OPTIONS,
 } from '../lib/constants';
 import { exportStudentTimelinePDF } from '../lib/pdfExport';
@@ -29,6 +31,7 @@ interface StudentDetailDrawerProps {
   student: Student | null;
   duplicateInfo?: DuplicateInfo;
   activities: ActivityLog[];
+  schoolName?: string;
   onClose: () => void;
   onEdit: (student: Student) => void;
   onDelete: (student: Student) => Promise<void>;
@@ -52,6 +55,7 @@ export function StudentDetailDrawer({
   student,
   duplicateInfo,
   activities,
+  schoolName = SCHOOL_NAME,
   onClose,
   onEdit,
   onDelete,
@@ -182,7 +186,7 @@ export function StudentDetailDrawer({
             </button>
             <button
               type="button"
-              onClick={() => exportStudentTimelinePDF(student, studentActivities)}
+              onClick={() => exportStudentTimelinePDF(student, studentActivities, schoolName)}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-blue-800 bg-blue-50 hover:bg-blue-100 rounded-lg cursor-pointer whitespace-nowrap"
             >
               <FileDown className="w-3.5 h-3.5" />
@@ -374,7 +378,7 @@ export function StudentDetailDrawer({
                         </p>
                       )}
                       <div className="text-xs text-slate-500 mt-1.5">
-                        Oleh: {act.recordedByName}
+                        Oleh: {formatRecorderName(act.recordedByName, schoolName)}
                         {act.statusAfter ? ` · Status: ${act.statusAfter}` : ''}
                       </div>
                     </li>

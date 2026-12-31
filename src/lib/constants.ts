@@ -19,19 +19,10 @@ export const JURUSAN_OPTIONS: {
   chartColor: string;
 }[] = [
   {
-    code: 'TSM',
-    name: 'Teknik Sepeda Motor',
-    shortDesc: 'Otomotif & perawatan mesin',
-    defaultKompetensi: '017',
-    badgeTextClass: 'text-blue-800',
-    accentBg: 'bg-blue-50',
-    chartColor: '#1E40AF',
-  },
-  {
     code: 'DKV',
     name: 'Desain Komunikasi Visual',
     shortDesc: 'Desain grafis, foto & multimedia',
-    defaultKompetensi: '018',
+    defaultKompetensi: '111',
     badgeTextClass: 'text-violet-800',
     accentBg: 'bg-violet-50',
     chartColor: '#6D28D9',
@@ -40,10 +31,19 @@ export const JURUSAN_OPTIONS: {
     code: 'KPR',
     name: 'Keperawatan',
     shortDesc: 'Asisten layanan kesehatan',
-    defaultKompetensi: '019',
+    defaultKompetensi: '069',
     badgeTextClass: 'text-teal-800',
     accentBg: 'bg-teal-50',
     chartColor: '#0F766E',
+  },
+  {
+    code: 'TSM',
+    name: 'Teknik Sepeda Motor',
+    shortDesc: 'Otomotif & perawatan mesin',
+    defaultKompetensi: '017',
+    badgeTextClass: 'text-blue-800',
+    accentBg: 'bg-blue-50',
+    chartColor: '#1E40AF',
   },
 ];
 
@@ -171,6 +171,28 @@ export function formatKelasCode(jurusan: Jurusan, tingkat: Tingkat, rombel: Romb
   return `${jurusan}_${getRomanByTingkat(tingkat)}_${rombel}`;
 }
 
+export function makeTingkatJurusanKey(tingkat: Tingkat, jurusan: Jurusan): string {
+  return `${tingkat}_${jurusan}`;
+}
+
+export function formatKelasTingkatJurusanLabel(tingkat: Tingkat, jurusan: Jurusan): string {
+  return `Kelas ${tingkat} ${jurusan}`;
+}
+
+export const KELAS_JURUSAN_GROUPS: {
+  key: string;
+  tingkat: Tingkat;
+  jurusan: Jurusan;
+  label: string;
+}[] = ([1, 2, 3] as Tingkat[]).flatMap((tingkat) =>
+  (['DKV', 'KPR', 'TSM'] as Jurusan[]).map((jurusan) => ({
+    key: makeTingkatJurusanKey(tingkat, jurusan),
+    tingkat,
+    jurusan,
+    label: formatKelasTingkatJurusanLabel(tingkat, jurusan),
+  }))
+);
+
 export function formatNisin(
   noUrutSiswa: string,
   kodeJurusan: string,
@@ -195,6 +217,20 @@ export function formatIndukHeading(code: string): string {
     return `Induk Siswa ${SCHOOL_NAME}`;
   }
   return `Induk Siswa ${SCHOOL_NAME} · ${formatYearLabel(code)}`;
+}
+
+/**
+ * Normalizes recorder names on history views & exports so entries recorded
+ * under "Andi Rusdianto" (or blank) are labeled as the school name ("SMK Sabilillah").
+ */
+export function formatRecorderName(
+  raw: string | undefined | null,
+  schoolName = SCHOOL_NAME
+): string {
+  const cleaned = (raw ?? '').trim();
+  if (!cleaned) return schoolName;
+  if (/andi[\s._-]*rusdianto/i.test(cleaned)) return schoolName;
+  return cleaned;
 }
 
 export function makeSafeId(prefix: string): string {

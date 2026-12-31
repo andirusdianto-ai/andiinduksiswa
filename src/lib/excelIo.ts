@@ -8,12 +8,13 @@ import type {
   Tingkat,
 } from '../types/induk';
 import {
-  formatKelasCode,
+  formatKelasTingkatJurusanLabel,
   formatNisin,
   getJurusanMeta,
 } from './constants';
 import { detectDuplicates, normalizeName, normalizeNisin } from './duplicates';
 import type { StudentFormInput } from './firestoreService';
+import { computeNumberingSummary } from './numbering';
 
 export interface ParsedImportRow {
   rowIndex: number;
@@ -71,21 +72,19 @@ function parseKelasFields(
 
   let tingkat: Tingkat = 1;
   const tText = `${String(rawTingkat ?? '')} ${text}`.toUpperCase();
-  if (/\bXII\b|\b_XII_\b|\b12\b|\bKELAS\s*3\b|_3_|\bIII\b/.test(tText.replace(/[_-]/g, ' '))) {
-    // Be careful not to confuse rombel III with tingkat 3 when XII or 12 or KELAS 3 present
-    if (
-      tText.includes('XII') ||
-      /\b12\b/.test(tText) ||
-      String(rawTingkat ?? '').trim() === '3' ||
-      tText.includes('KELAS 3')
-    ) {
-      tingkat = 3;
-    }
+  const normT = tText.replace(/[_-]/g, ' ');
+  if (
+    tText.includes('XII') ||
+    /\b12\b/.test(normT) ||
+    String(rawTingkat ?? '').trim() === '3' ||
+    /KELAS\s*3/.test(normT)
+  ) {
+    tingkat = 3;
   } else if (
     tText.includes('XI') ||
-    /\b11\b/.test(tText) ||
+    /\b11\b/.test(normT) ||
     String(rawTingkat ?? '').trim() === '2' ||
-    tText.includes('KELAS 2')
+    /KELAS\s*2/.test(normT)
   ) {
     tingkat = 2;
   } else {
@@ -345,8 +344,8 @@ export function downloadImportTemplate(tahunCode: string): void {
       KELAS: 'DKV_XI_I',
       'NO URUT SISWA': '1051',
       'KODE JURUSAN': '410',
-      'KOMPETENSI DASAR': '018',
-      NISIN: '1051/410.018',
+      'KOMPETENSI DASAR': '111',
+      NISIN: '1051/410.111',
       'KETERANGAN AKHIR': 'SANTRI',
       CATATAN: 'Status: SMK, SANTRI, PINDAH SEKOLAH, DITERIMA SEKOLAH, atau 0',
     },
@@ -359,8 +358,8 @@ export function downloadImportTemplate(tahunCode: string): void {
       KELAS: 'KPR_XII_I',
       'NO URUT SISWA': '1052',
       'KODE JURUSAN': '411',
-      'KOMPETENSI DASAR': '019',
-      NISIN: '1052/411.019',
+      'KOMPETENSI DASAR': '069',
+      NISIN: '1052/411.069',
       'KETERANGAN AKHIR': 'DITERIMA SEKOLAH',
       CATATAN: 'Hapus 3 baris contoh ini sebelum mengimpor data asli',
     },
@@ -386,12 +385,16 @@ export function downloadImportTemplate(tahunCode: string): void {
   XLSX.writeFile(wb, `Template_Impor_Induk_${tahunCode}.xlsx`);
 }
 
-function buildExportRows(students: Student[]) {
-  const dup = detectDuplicates(students);
+function buildExportRows(students: Student[], allYearStudents?: Student[]) {
+  const scope = allYearStudents ?? students;
+  const dup = detectDuplicates(scope);
+  const numbering = computeNumberingSummary(scope);
   return [...students]
     .sort((a, b) => a.no - b.no)
     .map((s) => {
       const info = dup.byId.get(s.id);
+      const endMarkers = numbering.endStudentMarkers.get(s.id);
+      const grpLabel = formatKelasTingkatJurusanLabel(s.tingkat, s.jurusan);
       const flags: string[] = [];
       if (info?.isDuplicateName) flags.push(`NAMA GANDA (x${info.nameCount})`);
       if (info?.isDuplicateNisn) flags.push('NISN GANDA');
@@ -402,6 +405,7 @@ function buildExportRows(students: Student[]) {
         'NAMA LENGKAP': s.namaLengkap,
         JK: s.jk,
         NISN: s.nisn,
+        'KELOMPOK KELAS': grpLabel,
         KELAS: s.kelas,
         TINGKAT: `Kelas ${s.tingkat}`,
         JURUSAN: s.jurusan,
@@ -409,6 +413,10 @@ function buildExportRows(students: Student[]) {
         'KODE JURUSAN': s.kodeJurusan,
         'KOMPETENSI DASAR': s.kompetensiDasar,
         NISIN: formatNisin(s.noUrutSiswa, s.kodeJurusan, s.kompetensiDasar),
+        'TANDA AKHIR INDUK':
+          endMarkers && endMarkers.length > 0
+            ? `AKHIR NO. INDUK · ${endMarkers.map((m) => m.label).join(', ')}`
+            : '-',
         'KETERANGAN AKHIR': s.keteranganAkhir,
         'CEK GANDA': flags.length > 0 ? flags.join(', ') : 'Normal',
         CATATAN: s.catatan || '',
@@ -420,7 +428,8 @@ export function exportStudentsToExcel(
   students: Student[],
   tahunCode: string,
   suffix: string,
-  splitSheetsByKelas = false
+  splitSheetsByKelas = false,
+  allYearStudents?: Student[]
 ): void {
   const wb = XLSX.utils.book_new();
   const cols = [
@@ -429,6 +438,7 @@ export function exportStudentsToExcel(
     { wch: 30 },
     { wch: 5 },
     { wch: 14 },
+    { wch: 15 },
     { wch: 12 },
     { wch: 10 },
     { wch: 9 },
@@ -436,27 +446,36 @@ export function exportStudentsToExcel(
     { wch: 13 },
     { wch: 17 },
     { wch: 16 },
+    { wch: 28 },
     { wch: 18 },
     { wch: 20 },
     { wch: 28 },
   ];
 
   if (splitSheetsByKelas && students.length > 0) {
-    const groups = new Map<string, Student[]>();
+    const jurOrder: Record<Jurusan, number> = { DKV: 1, KPR: 2, TSM: 3 };
+    const groups = new Map<string, { sortKey: number; rows: Student[] }>();
     for (const s of students) {
-      const k = formatKelasCode(s.jurusan, s.tingkat, s.rombel);
-      const list = groups.get(k) ?? [];
-      list.push(s);
-      groups.set(k, list);
+      const k = formatKelasTingkatJurusanLabel(s.tingkat, s.jurusan);
+      const entry = groups.get(k) ?? {
+        sortKey: s.tingkat * 10 + (jurOrder[s.jurusan] ?? 9),
+        rows: [],
+      };
+      entry.rows.push(s);
+      groups.set(k, entry);
     }
-    const sortedKeys = Array.from(groups.keys()).sort();
-    for (const k of sortedKeys) {
-      const ws = XLSX.utils.json_to_sheet(buildExportRows(groups.get(k) ?? []));
+    const sortedEntries = Array.from(groups.entries()).sort(
+      (a, b) => a[1].sortKey - b[1].sortKey
+    );
+    for (const [k, entry] of sortedEntries) {
+      const ws = XLSX.utils.json_to_sheet(
+        buildExportRows(entry.rows, allYearStudents ?? students)
+      );
       ws['!cols'] = cols;
       XLSX.utils.book_append_sheet(wb, ws, k.slice(0, 31));
     }
   } else {
-    const ws = XLSX.utils.json_to_sheet(buildExportRows(students));
+    const ws = XLSX.utils.json_to_sheet(buildExportRows(students, allYearStudents));
     ws['!cols'] = cols;
     XLSX.utils.book_append_sheet(wb, ws, tahunCode);
   }
@@ -468,9 +487,10 @@ export function exportStudentsToExcel(
 export function exportStudentsToCSV(
   students: Student[],
   tahunCode: string,
-  suffix: string
+  suffix: string,
+  allYearStudents?: Student[]
 ): void {
-  const ws = XLSX.utils.json_to_sheet(buildExportRows(students));
+  const ws = XLSX.utils.json_to_sheet(buildExportRows(students, allYearStudents));
   const csv = '\uFEFF' + XLSX.utils.sheet_to_csv(ws);
   const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
   const url = URL.createObjectURL(blob);

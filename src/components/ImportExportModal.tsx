@@ -26,6 +26,7 @@ import type { StudentFormInput } from '../lib/firestoreService';
 import {
   exportBukuIndukGroupedPDF,
   type PdfGroupMode,
+  type PdfMasterInfo,
 } from '../lib/pdfExport';
 
 interface ImportExportModalProps {
@@ -33,6 +34,9 @@ interface ImportExportModalProps {
   initialTab?: 'export' | 'import';
   tahunCode: string;
   yearStudents: Student[];
+  selectedIds?: string[];
+  defaultOnlySelected?: boolean;
+  masterInfo?: PdfMasterInfo;
   onClose: () => void;
   onBulkImport: (rows: StudentFormInput[]) => Promise<number>;
 }
@@ -42,16 +46,25 @@ export function ImportExportModal({
   initialTab = 'export',
   tahunCode,
   yearStudents,
+  selectedIds = [],
+  defaultOnlySelected = false,
+  masterInfo,
   onClose,
   onBulkImport,
 }: ImportExportModalProps) {
   const [tab, setTab] = useState<'export' | 'import'>(initialTab);
+  const [onlySelected, setOnlySelected] = useState(
+    defaultOnlySelected && selectedIds.length > 0
+  );
   const [prevOpen, setPrevOpen] = useState(open);
 
-  // Sync tab when reopened
+  // Sync tab & selection scope when reopened
   if (open !== prevOpen) {
     setPrevOpen(open);
-    if (open) setTab(initialTab);
+    if (open) {
+      setTab(initialTab);
+      setOnlySelected(defaultOnlySelected && selectedIds.length > 0);
+    }
   }
 
   // Export options
@@ -69,13 +82,22 @@ export function ImportExportModal({
   const [importError, setImportError] = useState<string | null>(null);
   const [importResult, setImportResult] = useState<string | null>(null);
 
+  const selectedIdSet = useMemo(() => new Set(selectedIds), [selectedIds]);
+  const selectedStudentsCount = useMemo(
+    () => yearStudents.filter((s) => selectedIdSet.has(s.id)).length,
+    [yearStudents, selectedIdSet]
+  );
+
   const exportTarget = useMemo(() => {
+    if (onlySelected && selectedStudentsCount > 0) {
+      return yearStudents.filter((s) => selectedIdSet.has(s.id));
+    }
     return yearStudents.filter((s) => {
       if (expJurusan !== 'ALL' && s.jurusan !== expJurusan) return false;
       if (expTingkat !== 'ALL' && s.tingkat !== expTingkat) return false;
       return true;
     });
-  }, [yearStudents, expJurusan, expTingkat]);
+  }, [yearStudents, expJurusan, expTingkat, onlySelected, selectedIdSet, selectedStudentsCount]);
 
   const exportDupSummary = useMemo(
     () => detectDuplicates(yearStudents),
@@ -87,16 +109,19 @@ export function ImportExportModal({
   }, [exportTarget, exportDupSummary]);
 
   const exportSuffix = useMemo(() => {
-    const jPart = expJurusan === 'ALL' ? 'SemuaJurusan' : expJurusan;
-    const tPart = expTingkat === 'ALL' ? 'SemuaKelas' : `Kelas${expTingkat}`;
     const mPart =
       groupMode === 'per_kelas'
         ? 'PerKelas'
         : groupMode === 'per_jurusan'
           ? 'PerJurusan'
           : 'Gabung';
+    if (onlySelected && selectedStudentsCount > 0) {
+      return `Tercentang_${selectedStudentsCount}_${mPart}`;
+    }
+    const jPart = expJurusan === 'ALL' ? 'SemuaJurusan' : expJurusan;
+    const tPart = expTingkat === 'ALL' ? 'SemuaKelas' : `Kelas${expTingkat}`;
     return `${jPart}_${tPart}_${mPart}`;
-  }, [expJurusan, expTingkat, groupMode]);
+  }, [expJurusan, expTingkat, groupMode, onlySelected, selectedStudentsCount]);
 
   const validImportRows = useMemo(() => {
     return parsedRows.filter((r) => {
@@ -180,6 +205,7 @@ export function ImportExportModal({
       tahunCode,
       mode: groupMode,
       suffix: exportSuffix,
+      masterInfo,
     });
   }
 
@@ -188,12 +214,13 @@ export function ImportExportModal({
       exportTarget,
       tahunCode,
       exportSuffix,
-      groupMode === 'per_kelas'
+      groupMode === 'per_kelas',
+      yearStudents
     );
   }
 
   function handleExportCSV() {
-    exportStudentsToCSV(exportTarget, tahunCode, exportSuffix);
+    exportStudentsToCSV(exportTarget, tahunCode, exportSuffix, yearStudents);
   }
 
   return (
@@ -256,6 +283,38 @@ export function ImportExportModal({
         <div className="flex-1 overflow-y-auto p-6">
           {tab === 'export' ? (
             <div className="space-y-5">
+              {selectedStudentsCount > 0 && (
+                <div className="p-3 rounded-lg bg-blue-50 border border-blue-200 flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <span className="font-semibold text-blue-950">
+                    Cakupan Data Ekspor / Cetak:
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setOnlySelected(true)}
+                      className={`px-3 py-1.5 text-xs font-semibold rounded-md border transition-colors cursor-pointer ${
+                        onlySelected
+                          ? 'bg-[#1E40AF] text-white border-[#1E40AF]'
+                          : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
+                      }`}
+                    >
+                      Data Tercentang ({selectedStudentsCount})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setOnlySelected(false)}
+                      className={`px-3 py-1.5 text-xs font-semibold rounded-md border transition-colors cursor-pointer ${
+                        !onlySelected
+                          ? 'bg-[#1E40AF] text-white border-[#1E40AF]'
+                          : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
+                      }`}
+                    >
+                      Pilih per Jurusan / Kelas
+                    </button>
+                  </div>
+                </div>
+              )}
+
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1.5">
@@ -263,10 +322,11 @@ export function ImportExportModal({
                   </label>
                   <select
                     value={expJurusan}
+                    disabled={onlySelected && selectedStudentsCount > 0}
                     onChange={(e) => setExpJurusan(e.target.value as Jurusan | 'ALL')}
-                    className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+                    className="w-full px-3 py-2 text-xs bg-white border border-slate-300 disabled:bg-slate-100 disabled:text-slate-400 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
                   >
-                    <option value="ALL">Semua Jurusan (TSM, DKV, KPR)</option>
+                    <option value="ALL">Semua Jurusan (DKV, KPR, TSM)</option>
                     {JURUSAN_OPTIONS.map((j) => (
                       <option key={j.code} value={j.code}>
                         {j.code} — {j.name}
@@ -281,12 +341,13 @@ export function ImportExportModal({
                   </label>
                   <select
                     value={expTingkat}
+                    disabled={onlySelected && selectedStudentsCount > 0}
                     onChange={(e) =>
                       setExpTingkat(
                         e.target.value === 'ALL' ? 'ALL' : (Number(e.target.value) as Tingkat)
                       )
                     }
-                    className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+                    className="w-full px-3 py-2 text-xs bg-white border border-slate-300 disabled:bg-slate-100 disabled:text-slate-400 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
                   >
                     <option value="ALL">Semua Kelas (1, 2, 3)</option>
                     {TINGKAT_OPTIONS.map((t) => (
@@ -320,9 +381,9 @@ export function ImportExportModal({
                   </div>
                   <div className="text-xs text-slate-500 mt-0.5">
                     {groupMode === 'per_kelas'
-                      ? 'Setiap rombel kelas (misal TSM_X_I, DKV_XI_I) akan dipisah pada halaman PDF / sheet Excel tersendiri.'
+                      ? 'Setiap kelompok (Kelas 1 DKV, Kelas 1 KPR, Kelas 1 TSM s.d. Kelas 3 TSM) dipisah pada halaman PDF / sheet Excel tersendiri lengkap dengan tanda Akhir No. Induk.'
                       : groupMode === 'per_jurusan'
-                        ? 'Setiap jurusan (TSM, DKV, KPR) dipisah pada halaman PDF tersendiri.'
+                        ? 'Setiap jurusan (DKV, KPR, TSM) dipisah pada halaman PDF tersendiri.'
                         : 'Seluruh data yang dipilih digabung menjadi satu tabel rapi.'}
                   </div>
                 </div>

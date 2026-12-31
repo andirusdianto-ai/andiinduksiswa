@@ -244,10 +244,10 @@ service cloud.firestore {
 
     function isValidSkSetting(data) {
       return data.keys().hasAll(['id', 'ownerId', 'assetType', 'enabled', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'ownerId', 'assetType', 'enabled', 'dataUrl', 'periodes', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerId', 'assetType', 'enabled', 'dataUrl', 'periodes', 'pendaftarJson', 'createdAt', 'updatedAt'])
         && isValidId(data.id)
         && isValidId(data.ownerId)
-        && data.assetType in ['kop', 'ttd', 'stempel', 'periodes']
+        && data.assetType in ['kop', 'ttd', 'stempel', 'periodes', 'pendaftar']
         && data.enabled is bool
         && (!('dataUrl' in data) || (
           data.dataUrl is string
@@ -266,6 +266,72 @@ service cloud.firestore {
           && data.periodes.size() <= 30
           && (data.periodes.size() == 0 || (data.periodes[0] is string && data.periodes[0].size() >= 4 && data.periodes[0].size() <= 80))
         ))
+        && (!('pendaftarJson' in data) || (
+          data.pendaftarJson is string && data.pendaftarJson.size() <= 2000
+        ))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidJurusanConfigItem(item) {
+      return item is map
+        && item.keys().hasAll(['nama', 'kodeKompetensi', 'kuotaPerTahun', 'rencanaRombel'])
+        && item.keys().hasOnly(['nama', 'kodeKompetensi', 'kuotaPerTahun', 'rencanaRombel'])
+        && item.nama is string && item.nama.size() >= 2 && item.nama.size() <= 80
+        && item.kodeKompetensi is string && item.kodeKompetensi.size() >= 1 && item.kodeKompetensi.size() <= 12 && item.kodeKompetensi.matches('^[0-9]+$')
+        && item.kuotaPerTahun is int && item.kuotaPerTahun >= 0 && item.kuotaPerTahun <= 9999
+        && item.rencanaRombel is int && item.rencanaRombel >= 0 && item.rencanaRombel <= 20;
+    }
+
+    function isValidMasterData(data) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'namaSekolah', 'npsn', 'namaYayasan', 'alamatSekolah',
+          'kotaSekolah', 'namaKepalaSekolah', 'nipKepalaSekolah', 'maxSiswaPerRombel',
+          'jurusanConfig', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'namaSekolah', 'npsn', 'namaYayasan', 'alamatSekolah',
+          'kotaSekolah', 'namaKepalaSekolah', 'nipKepalaSekolah', 'maxSiswaPerRombel',
+          'jurusanConfig', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.ownerId)
+        && data.namaSekolah is string && data.namaSekolah.size() >= 2 && data.namaSekolah.size() <= 120
+        && data.npsn is string && data.npsn.size() <= 20
+        && data.namaYayasan is string && data.namaYayasan.size() <= 160
+        && data.alamatSekolah is string && data.alamatSekolah.size() <= 250
+        && data.kotaSekolah is string && data.kotaSekolah.size() <= 80
+        && data.namaKepalaSekolah is string && data.namaKepalaSekolah.size() <= 120
+        && data.nipKepalaSekolah is string && data.nipKepalaSekolah.size() <= 60
+        && data.maxSiswaPerRombel is int && data.maxSiswaPerRombel >= 1 && data.maxSiswaPerRombel <= 60
+        && data.jurusanConfig is map
+        && data.jurusanConfig.keys().hasAll(['DKV', 'KPR', 'TSM'])
+        && data.jurusanConfig.keys().hasOnly(['DKV', 'KPR', 'TSM'])
+        && isValidJurusanConfigItem(data.jurusanConfig.DKV)
+        && isValidJurusanConfigItem(data.jurusanConfig.KPR)
+        && isValidJurusanConfigItem(data.jurusanConfig.TSM)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPerkembanganOverride(data) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'tingkat', 'jurusan', 'rombel', 'tahunCode',
+          'rombelCount', 'lCount', 'pCount', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'tingkat', 'jurusan', 'rombel', 'tahunCode',
+          'rombelCount', 'lCount', 'pCount', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.ownerId)
+        && isValidTingkat(data.tingkat)
+        && isValidJurusan(data.jurusan)
+        && data.rombel in ['I', 'II', 'III']
+        && data.tahunCode is string && data.tahunCode.size() == 4 && data.tahunCode.matches('^[0-9]{4}$')
+        && data.rombelCount is int && data.rombelCount >= 0 && data.rombelCount <= 50
+        && data.lCount is int && data.lCount >= 0 && data.lCount <= 5000
+        && data.pCount is int && data.pCount >= 0 && data.pCount <= 5000
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -469,10 +535,70 @@ service cloud.firestore {
         && (!('createdAt' in existing()) || incoming().createdAt == existing().createdAt)
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly([
-          'enabled', 'dataUrl', 'periodes', 'updatedAt'
+          'enabled', 'dataUrl', 'periodes', 'pendaftarJson', 'updatedAt'
         ]);
       allow delete: if isVerified()
         && isValidId(settingId)
+        && (existing().ownerId == request.auth.uid || isAdmin());
+    }
+
+    // --- Collection: master_data (Master Data Sekolah & Referensi Jurusan/Kuota) ---
+    match /master_data/{masterId} {
+      allow get: if isValidId(masterId) && isVerified() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isVerified() && (resource.data.ownerId == request.auth.uid || isAdmin());
+      allow create: if isVerified()
+        && isValidId(masterId)
+        && isValidMasterData(incoming())
+        && incoming().id == masterId
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified()
+        && isValidId(masterId)
+        && isValidMasterData(incoming())
+        && (existing().ownerId == request.auth.uid || isAdmin())
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'namaSekolah', 'npsn', 'namaYayasan', 'alamatSekolah', 'kotaSekolah',
+          'namaKepalaSekolah', 'nipKepalaSekolah', 'maxSiswaPerRombel',
+          'jurusanConfig', 'updatedAt'
+        ]);
+      allow delete: if isVerified()
+        && isValidId(masterId)
+        && (existing().ownerId == request.auth.uid || isAdmin());
+    }
+
+    // --- Collection: perkembangan_overrides (Manual edits for Kelas 1, 2, 3 tables) ---
+    match /perkembangan_overrides/{overrideId} {
+      allow get: if isValidId(overrideId) && isVerified() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isVerified() && (resource.data.ownerId == request.auth.uid || isAdmin());
+      allow create: if isVerified()
+        && isValidId(overrideId)
+        && isValidPerkembanganOverride(incoming())
+        && incoming().id == overrideId
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified()
+        && isValidId(overrideId)
+        && isValidPerkembanganOverride(incoming())
+        && (existing().ownerId == request.auth.uid || isAdmin())
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().tingkat == existing().tingkat
+        && incoming().jurusan == existing().jurusan
+        && incoming().rombel == existing().rombel
+        && incoming().tahunCode == existing().tahunCode
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'rombelCount', 'lCount', 'pCount', 'updatedAt'
+        ]);
+      allow delete: if isVerified()
+        && isValidId(overrideId)
         && (existing().ownerId == request.auth.uid || isAdmin());
     }
   }

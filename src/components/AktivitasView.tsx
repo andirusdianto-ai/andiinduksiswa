@@ -12,8 +12,10 @@ import type {
 import {
   ACTIVITY_CATEGORIES,
   formatDateTimeID,
+  formatRecorderName,
   JURUSAN_OPTIONS,
   PRIORITY_META,
+  SCHOOL_NAME,
   STATUS_OPTIONS,
   TINGKAT_OPTIONS,
 } from '../lib/constants';
@@ -22,6 +24,7 @@ interface AktivitasViewProps {
   activeYearCode: string;
   students: Student[];
   activities: ActivityLog[];
+  schoolName?: string;
   onLogActivity: (params: {
     student: Student;
     category: ActivityCategory;
@@ -37,6 +40,7 @@ export function AktivitasView({
   activeYearCode,
   students,
   activities,
+  schoolName = SCHOOL_NAME,
   onLogActivity,
   onSelectStudent,
 }: AktivitasViewProps) {
@@ -393,7 +397,7 @@ export function AktivitasView({
                       )}
                       {act.nisin ? ` · NISIN ${act.nisin}` : ''}
                     </div>
-                    <div>Dicatat oleh: {act.recordedByName}</div>
+                    <div>Dicatat oleh: {formatRecorderName(act.recordedByName, schoolName)}</div>
                   </div>
                 </li>
               );

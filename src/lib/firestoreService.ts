@@ -21,6 +21,7 @@ import type {
   JenisKelamin,
   Jurusan,
   KeteranganStatus,
+  MasterDataInput,
   NotificationItem,
   Rombel,
   SkBidang,
@@ -38,6 +39,7 @@ import {
   getStatusMeta,
   makeSafeId,
 } from './constants';
+import { normalizeMasterData } from './masterData';
 import { auth, db, handleFirestoreError, OperationType } from './firebase';
 
 function requireUser() {
@@ -97,6 +99,41 @@ export async function createAcademicYear(code: string): Promise<AcademicYear> {
     return { id, code: cleanCode, label, ownerId: user.uid, isActive: true };
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function updateAcademicYearLabel(
+  year: AcademicYear,
+  rawLabel: string
+): Promise<string> {
+  const user = requireUser();
+  const label = rawLabel.trim().slice(0, 30);
+  if (label.length < 4) {
+    throw new Error('Nama sheet minimal 4 karakter (contoh: 2026/2027).');
+  }
+  if (year.id === 'default_2027') {
+    const id = `yr_${year.code}_${user.uid.slice(0, 8)}`;
+    const path = `academic_years/${id}`;
+    try {
+      await setDoc(doc(db, 'academic_years', id), {
+        id,
+        code: year.code,
+        label,
+        ownerId: user.uid,
+        isActive: true,
+        createdAt: serverTimestamp(),
+      });
+      return label;
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, path);
+    }
+  }
+  const path = `academic_years/${year.id}`;
+  try {
+    await updateDoc(doc(db, 'academic_years', year.id), { label });
+    return label;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
   }
 }
 
@@ -308,6 +345,9 @@ export async function updateStudent(
   const statusChanged =
     student.keteranganAkhir !== input.keteranganAkhir ||
     student.keteranganAwal !== input.keteranganAwal;
+  const kodeJurusanChanged = student.kodeJurusan !== kodeJurusan;
+  const kdChanged = student.kompetensiDasar !== kompetensiDasar;
+  const kodeOrKdChanged = kodeJurusanChanged || kdChanged;
 
   const updateData: Record<string, unknown> = {
     tahunCode: input.tahunCode,
@@ -334,6 +374,8 @@ export async function updateStudent(
   }
   if (statusChanged) {
     updateData.lastActivitySummary = `Status akhir: ${input.keteranganAkhir}`.slice(0, 160);
+  } else if (kodeOrKdChanged) {
+    updateData.lastActivitySummary = `Kode/KD diubah: ${student.nisin} → ${nisin}`.slice(0, 160);
   }
 
   try {
@@ -395,6 +437,140 @@ export async function updateStudent(
       }
     }
   }
+
+  if (kodeOrKdChanged) {
+    const actId = makeSafeId('act');
+    const recorder = (user.displayName || user.email?.split('@')[0] || 'Guru').slice(0, 100);
+    const parts: string[] = [];
+    if (kodeJurusanChanged) {
+      parts.push(`Kode Jurusan: ${student.kodeJurusan} → ${kodeJurusan}`);
+    }
+    if (kdChanged) {
+      parts.push(`Kompetensi Dasar: ${student.kompetensiDasar} → ${kompetensiDasar}`);
+    }
+    parts.push(`NISIN: ${student.nisin} → ${nisin}`);
+    const desc = parts.join(' | ').slice(0, 500);
+    const title =
+      kodeJurusanChanged && kdChanged
+        ? 'Perubahan Kode Jurusan & Kompetensi Dasar'
+        : kodeJurusanChanged
+          ? 'Perubahan Kode Jurusan'
+          : 'Perubahan Kompetensi Dasar';
+
+    try {
+      await setDoc(doc(db, 'activities', actId), {
+        id: actId,
+        studentId: student.id,
+        studentName: namaLengkap,
+        nisin,
+        kelas,
+        tingkat: Math.round(input.tingkat),
+        jurusan: input.jurusan,
+        tahunCode: input.tahunCode,
+        category: 'Perubahan Status',
+        priority: 'penting',
+        title,
+        description: desc,
+        statusAfter: input.keteranganAkhir,
+        recordedByName: recorder,
+        ownerId: user.uid,
+        createdAt: serverTimestamp(),
+      });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.CREATE, `activities/${actId}`);
+    }
+
+    const notifId = makeSafeId('ntf');
+    try {
+      await setDoc(doc(db, 'notifications', notifId), {
+        id: notifId,
+        activityId: actId,
+        studentId: student.id,
+        studentName: namaLengkap,
+        kelas,
+        jurusan: input.jurusan,
+        priority: 'penting',
+        title: `${title}: ${namaLengkap}`.slice(0, 140),
+        message: desc.slice(0, 400),
+        isRead: false,
+        ownerId: user.uid,
+        createdAt: serverTimestamp(),
+      });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.CREATE, `notifications/${notifId}`);
+    }
+  }
+}
+
+export async function batchUpdateStudentsInline(
+  changes: Array<{ student: Student; input: StudentFormInput }>
+): Promise<number> {
+  let saved = 0;
+  for (const item of changes) {
+    await updateStudent(item.student, item.input);
+    saved += 1;
+  }
+  return saved;
+}
+
+/**
+ * Bulk-sync Kompetensi Dasar (NISIN suffix) for all students matching a jurusan in a year sheet.
+ * Recalculates each student's formatted NISIN and records activity history automatically.
+ */
+export async function bulkUpdateKompetensiDasarByJurusan(
+  targets: Student[],
+  newKodeKompetensi: string
+): Promise<number> {
+  const user = requireUser();
+  const cleanKD = sanitizeDigits(newKodeKompetensi, 12);
+  if (!cleanKD) throw new Error('Kode kompetensi harus berupa angka.');
+  const toUpdate = targets.filter((s) => s.kompetensiDasar !== cleanKD);
+  if (toUpdate.length === 0) return 0;
+
+  const recorder = (user.displayName || user.email?.split('@')[0] || 'Guru').slice(0, 100);
+  let updated = 0;
+
+  for (const s of toUpdate) {
+    const nextNisin = formatNisin(s.noUrutSiswa, s.kodeJurusan, cleanKD).slice(0, 40);
+    const summary = `KD diperbarui: ${s.kompetensiDasar} → ${cleanKD}`.slice(0, 160);
+    try {
+      await updateDoc(doc(db, 'students', s.id), {
+        kompetensiDasar: cleanKD,
+        nisin: nextNisin,
+        lastActivitySummary: summary,
+        updatedAt: serverTimestamp(),
+      });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, `students/${s.id}`);
+    }
+
+    const actId = makeSafeId('act');
+    try {
+      await setDoc(doc(db, 'activities', actId), {
+        id: actId,
+        studentId: s.id,
+        studentName: s.namaLengkap,
+        nisin: nextNisin,
+        kelas: s.kelas,
+        tingkat: s.tingkat,
+        jurusan: s.jurusan,
+        tahunCode: s.tahunCode,
+        category: 'Perubahan Status',
+        priority: 'penting',
+        title: 'Sinkronisasi Kompetensi Dasar dari Master Data',
+        description: `Kompetensi Dasar: ${s.kompetensiDasar} → ${cleanKD} | NISIN: ${s.nisin} → ${nextNisin}`.slice(0, 500),
+        statusAfter: s.keteranganAkhir,
+        recordedByName: recorder,
+        ownerId: user.uid,
+        createdAt: serverTimestamp(),
+      });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.CREATE, `activities/${actId}`);
+    }
+    updated += 1;
+  }
+
+  return updated;
 }
 
 export async function quickUpdateStudentStatus(
@@ -793,7 +969,7 @@ export async function loadSampleStudentsFromLedger(tahunCode: string): Promise<n
       rombel: 'I',
       noUrutSiswa: '1066',
       kodeJurusan: '425',
-      kompetensiDasar: '018',
+      kompetensiDasar: '111',
       keteranganAkhir: 'DITERIMA SEKOLAH',
     },
     {
@@ -807,7 +983,7 @@ export async function loadSampleStudentsFromLedger(tahunCode: string): Promise<n
       rombel: 'I',
       noUrutSiswa: '1067',
       kodeJurusan: '426',
-      kompetensiDasar: '018',
+      kompetensiDasar: '111',
       keteranganAkhir: 'SMK',
     },
     {
@@ -821,7 +997,7 @@ export async function loadSampleStudentsFromLedger(tahunCode: string): Promise<n
       rombel: 'II',
       noUrutSiswa: '1068',
       kodeJurusan: '427',
-      kompetensiDasar: '018',
+      kompetensiDasar: '111',
       keteranganAkhir: 'PINDAH SEKOLAH',
     },
     {
@@ -835,7 +1011,7 @@ export async function loadSampleStudentsFromLedger(tahunCode: string): Promise<n
       rombel: 'I',
       noUrutSiswa: '1069',
       kodeJurusan: '428',
-      kompetensiDasar: '019',
+      kompetensiDasar: '069',
       keteranganAkhir: 'SANTRI',
     },
     {
@@ -849,7 +1025,7 @@ export async function loadSampleStudentsFromLedger(tahunCode: string): Promise<n
       rombel: 'I',
       noUrutSiswa: '1070',
       kodeJurusan: '429',
-      kompetensiDasar: '019',
+      kompetensiDasar: '069',
       keteranganAkhir: 'SMK',
     },
   ];
@@ -1243,7 +1419,7 @@ export async function checkUserIsAdminInDb(uid: string): Promise<boolean> {
   }
 }
 
-function makeSkSettingId(assetType: 'kop' | 'ttd' | 'stempel' | 'periodes', uid: string): string {
+function makeSkSettingId(assetType: 'kop' | 'ttd' | 'stempel' | 'periodes' | 'pendaftar', uid: string): string {
   const safeUid = uid.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 100);
   return `${assetType}_${safeUid}`;
 }
@@ -1363,3 +1539,148 @@ export async function saveSkCustomPeriodes(periodes: string[]): Promise<void> {
     handleFirestoreError(error, OperationType.WRITE, `sk_settings/${id}`);
   }
 }
+
+export async function saveSkPendaftarMap(pendaftarMap: Record<string, number>): Promise<void> {
+  const user = requireUser();
+  const id = makeSkSettingId('pendaftar', user.uid);
+  const ref = doc(db, 'sk_settings', id);
+  const sanitized: Record<string, number> = {};
+  for (const [key, val] of Object.entries(pendaftarMap)) {
+    if (/^\d{4}(_(DKV|KPR|TSM))?$/.test(key) && Number.isFinite(val) && val >= 0) {
+      sanitized[key] = Math.min(99999, Math.round(val));
+    }
+  }
+  const pendaftarJson = JSON.stringify(sanitized);
+  if (pendaftarJson.length > 2000) {
+    throw new Error('Data jumlah pendaftar melebihi batas penyimpanan.');
+  }
+  try {
+    const snap = await getDoc(ref);
+    if (snap.exists()) {
+      await updateDoc(ref, {
+        enabled: true,
+        pendaftarJson,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(ref, {
+        id,
+        ownerId: user.uid,
+        assetType: 'pendaftar',
+        enabled: true,
+        pendaftarJson,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `sk_settings/${id}`);
+  }
+}
+
+export async function saveMasterData(input: MasterDataInput): Promise<void> {
+  const user = requireUser();
+  const safeUid = user.uid.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 100);
+  const id = `master_${safeUid}`;
+  const ref = doc(db, 'master_data', id);
+  const clean = normalizeMasterData(input);
+
+  try {
+    const snap = await getDoc(ref);
+    if (snap.exists()) {
+      await updateDoc(ref, {
+        ...clean,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(ref, {
+        id,
+        ownerId: user.uid,
+        ...clean,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `master_data/${id}`);
+  }
+}
+
+export function makePerkembanganOverrideDocId(
+  uid: string,
+  cellKey: string
+): string {
+  const safeUid = uid.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 80);
+  const safeKey = cellKey.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 40);
+  return `ovr_${safeUid}_${safeKey}`;
+}
+
+/**
+ * Persist changed manual cell overrides for Kelas 1 / 2 / 3 in one atomic batch.
+ * Cells present in `upserts` are created/updated; keys in `deletes` are removed so
+ * the table reverts cleanly to live Buku Induk counts.
+ */
+export async function savePerkembanganOverridesBatch(params: {
+  existingKeys: Set<string>;
+  upserts: Array<{
+    key: string;
+    tingkat: 1 | 2 | 3;
+    jurusan: Jurusan;
+    rombel: 'I' | 'II' | 'III';
+    tahunCode: string;
+    rombelCount: number;
+    lCount: number;
+    pCount: number;
+  }>;
+  deletes: string[];
+}): Promise<void> {
+  const user = requireUser();
+  const { existingKeys, upserts, deletes } = params;
+  if (upserts.length === 0 && deletes.length === 0) return;
+
+  const batch = writeBatch(db);
+  for (const item of upserts) {
+    if (!/^\d{4}$/.test(item.tahunCode)) continue;
+    const id = makePerkembanganOverrideDocId(user.uid, item.key);
+    const ref = doc(db, 'perkembangan_overrides', id);
+    const rombelCount = Math.max(0, Math.min(50, Math.round(item.rombelCount)));
+    const lCount = Math.max(0, Math.min(5000, Math.round(item.lCount)));
+    const pCount = Math.max(0, Math.min(5000, Math.round(item.pCount)));
+
+    if (existingKeys.has(item.key)) {
+      batch.update(ref, {
+        rombelCount,
+        lCount,
+        pCount,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      batch.set(ref, {
+        id,
+        ownerId: user.uid,
+        tingkat: item.tingkat,
+        jurusan: item.jurusan,
+        rombel: item.rombel,
+        tahunCode: item.tahunCode,
+        rombelCount,
+        lCount,
+        pCount,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  }
+
+  for (const delKey of deletes) {
+    if (!existingKeys.has(delKey)) continue;
+    const id = makePerkembanganOverrideDocId(user.uid, delKey);
+    batch.delete(doc(db, 'perkembangan_overrides', id));
+  }
+
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, 'perkembangan_overrides');
+  }
+}
+

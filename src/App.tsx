@@ -7,7 +7,18 @@ import {
   query,
   where,
 } from 'firebase/firestore';
-import { LogOut, Plus, X, Bell, Trash2, LayoutGrid } from 'lucide-react';
+import {
+  Activity,
+  BarChart3,
+  Bell,
+  BookOpen,
+  Database,
+  LayoutGrid,
+  LogOut,
+  Plus,
+  Trash2,
+  X,
+} from 'lucide-react';
 import {
   auth,
   db,
@@ -15,7 +26,9 @@ import {
   OperationType,
 } from './lib/firebase';
 import {
+  batchUpdateStudentsInline,
   bulkImportStudents,
+  bulkUpdateKompetensiDasarByJurusan,
   checkUserIsAdminInDb,
   createAcademicYear,
   createStudent,
@@ -32,11 +45,21 @@ import {
   recordStudentActivity,
   removeStudent,
   saveAnnualRecapSnapshot,
+  saveMasterData,
   saveSkDocument,
+  saveSkPendaftarMap,
+  updateAcademicYearLabel,
   updateStudent,
   type SkFormInput,
   type StudentFormInput,
 } from './lib/firestoreService';
+import {
+  cacheMasterData,
+  getMasterTotalKuota,
+  loadCachedMasterData,
+  normalizeMasterData,
+} from './lib/masterData';
+import { cachePendaftarMap, loadCachedPendaftarMap } from './lib/skAssets';
 import { detectDuplicates } from './lib/duplicates';
 import type {
   AcademicYear,
@@ -46,9 +69,12 @@ import type {
   ActivityPriority,
   AnnualRecap,
   KeteranganStatus,
+  MasterData,
+  MasterDataInput,
   NotificationItem,
   SkBidang,
   SkDocument,
+  SkSetting,
   Student,
 } from './types/induk';
 import { formatIndukHeading, formatYearLabel, SCHOOL_NAME } from './lib/constants';
@@ -57,6 +83,7 @@ import { AuthGate } from './components/AuthGate';
 import { DashboardPortal } from './components/DashboardPortal';
 import { BukuIndukView } from './components/BukuIndukView';
 import { Dashboard3TahunView } from './components/Dashboard3TahunView';
+import { MasterDataView } from './components/MasterDataView';
 import { SkDashboardView } from './components/SkDashboardView';
 import { AktivitasView } from './components/AktivitasView';
 import { RekapanView } from './components/RekapanView';
@@ -64,8 +91,9 @@ import { NotifikasiView } from './components/NotifikasiView';
 import { StudentModal, type StudentPreset } from './components/StudentModal';
 import { StudentDetailDrawer } from './components/StudentDetailDrawer';
 import { PWAInstallButton } from './components/PWAInstallButton';
+import { ThemeToggle, type ThemeMode } from './components/ThemeToggle';
 
-type WorkspaceMode = 'portal' | 'induk' | 'sk';
+type WorkspaceMode = 'portal' | 'induk' | 'dashboard3tahun' | 'sk' | 'master';
 
 function millisOf(val: unknown): number {
   if (!val) return 0;
@@ -85,9 +113,32 @@ export default function App() {
   const [authReady, setAuthReady] = useState(false);
   const [user, setUser] = useState<User | null>(null);
   const [workspace, setWorkspace] = useState<WorkspaceMode>('portal');
+  const [rekapSection, setRekapSection] = useState<'rekap' | 'master'>('rekap');
   const [activeTab, setActiveTab] = useState<ActiveTab>('induk');
   const [skSection, setSkSection] = useState<'all' | 'arsip'>('all');
   const [skBidang, setSkBidang] = useState<SkBidang | 'ALL'>('ALL');
+  const [theme, setTheme] = useState<ThemeMode>(() => {
+    try {
+      const saved = window.localStorage.getItem('smk_theme_mode');
+      return saved === 'dark' ? 'dark' : 'light';
+    } catch {
+      return 'light';
+    }
+  });
+
+  useEffect(() => {
+    document.documentElement.classList.toggle('dark', theme === 'dark');
+    document.documentElement.style.colorScheme = theme;
+    try {
+      window.localStorage.setItem('smk_theme_mode', theme);
+    } catch {
+      // Ignore storage errors
+    }
+  }, [theme]);
+
+  function toggleTheme() {
+    setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'));
+  }
 
   const [academicYears, setAcademicYears] = useState<AcademicYear[]>([
     { id: 'default_2027', code: '2027', label: '2026/2027', ownerId: '', isActive: true },
@@ -101,6 +152,8 @@ export default function App() {
   const [recaps, setRecaps] = useState<AnnualRecap[]>([]);
   const [skDocs, setSkDocs] = useState<SkDocument[]>([]);
   const [skLoading, setSkLoading] = useState(true);
+  const [masterData, setMasterData] = useState<MasterDataInput>(() => loadCachedMasterData());
+  const [pendaftarMap, setPendaftarMap] = useState<Record<string, number>>(() => loadCachedPendaftarMap());
 
   const [studentModalOpen, setStudentModalOpen] = useState(false);
   const [editingStudent, setEditingStudent] = useState<Student | null>(null);
@@ -333,6 +386,59 @@ export default function App() {
       }
     );
 
+    const masterCol = collection(db, 'master_data');
+    const masterQuery = query(masterCol, where('ownerId', '==', uid), limit(5));
+    const unsubMaster = onSnapshot(
+      masterQuery,
+      (snap) => {
+        if (snap.empty) return;
+        const first = snap.docs[0].data() as MasterData;
+        const normalized = normalizeMasterData(first);
+        setMasterData(normalized);
+        cacheMasterData(normalized);
+      },
+      (err) => {
+        handleFirestoreError(err, OperationType.LIST, 'master_data');
+      }
+    );
+
+    const pendaftarCol = collection(db, 'sk_settings');
+    const pendaftarQuery = query(pendaftarCol, where('ownerId', '==', uid), limit(10));
+    const unsubPendaftar = onSnapshot(
+      pendaftarQuery,
+      (snap) => {
+        for (const change of snap.docChanges()) {
+          const data = change.doc.data() as SkSetting;
+          if (data.assetType !== 'pendaftar') continue;
+          if (change.type === 'removed') {
+            setPendaftarMap({});
+            cachePendaftarMap({});
+            continue;
+          }
+          if (typeof data.pendaftarJson === 'string') {
+            try {
+              const parsed = JSON.parse(data.pendaftarJson) as unknown;
+              if (parsed && typeof parsed === 'object') {
+                const clean: Record<string, number> = {};
+                for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+                  if (/^\d{4}(_(DKV|KPR|TSM))?$/.test(k) && typeof v === 'number' && Number.isFinite(v) && v >= 0) {
+                    clean[k] = Math.round(v);
+                  }
+                }
+                setPendaftarMap(clean);
+                cachePendaftarMap(clean);
+              }
+            } catch {
+              // Ignore malformed JSON
+            }
+          }
+        }
+      },
+      (err) => {
+        handleFirestoreError(err, OperationType.LIST, 'sk_settings');
+      }
+    );
+
     // One-time load for annual recaps archive (quota efficient)
     void fetchAnnualRecaps(adminFlag)
       .then((list) => setRecaps(list))
@@ -344,6 +450,8 @@ export default function App() {
       unsubAct();
       unsubNotif();
       unsubSk();
+      unsubMaster();
+      unsubPendaftar();
     };
   }, [authReady, uid, adminFlag, hideDefault2027]);
 
@@ -360,6 +468,17 @@ export default function App() {
   const selectedStudent = useMemo(
     () => students.find((s) => s.id === selectedStudentId) ?? null,
     [students, selectedStudentId]
+  );
+
+  const pdfMasterInfo = useMemo(
+    () => ({
+      namaSekolah: masterData.namaSekolah,
+      npsn: masterData.npsn,
+      kotaSekolah: masterData.kotaSekolah,
+      namaKepalaSekolah: masterData.namaKepalaSekolah,
+      nipKepalaSekolah: masterData.nipKepalaSekolah,
+    }),
+    [masterData]
   );
 
   // Auto-increment defaults matching screenshot pattern (1050/409.017...)
@@ -421,7 +540,7 @@ export default function App() {
     const count = await loadSampleStudentsFromLedger(activeYearCode);
     showToast(
       'Data Contoh Dimuat',
-      `${count} siswa (TSM, DKV, KPR · Kelas 1, 2, 3) berhasil ditambahkan.`,
+      `${count} siswa (DKV, KPR, TSM · Kelas 1, 2, 3) berhasil ditambahkan.`,
       'info'
     );
   }
@@ -573,26 +692,277 @@ export default function App() {
 
   // Separate Dashboard Portal landing screen
   if (workspace === 'portal') {
+    const yearsWithData = new Set<string>();
+    for (const s of students) {
+      if (/^\d{4}$/.test(s.tahunCode)) yearsWithData.add(s.tahunCode);
+    }
+    for (const r of recaps) {
+      if (/^\d{4}$/.test(r.tahunCode)) yearsWithData.add(r.tahunCode);
+    }
+
     return (
       <DashboardPortal
         userDisplayName={user.displayName || user.email || 'Pengguna'}
+        schoolName={masterData.namaSekolah}
+        theme={theme}
+        onToggleTheme={toggleTheme}
         totalStudents={students.length}
         totalActivities={activities.length}
         unreadNotifications={unreadCount}
+        yearsWithDataCount={yearsWithData.size}
+        totalRecaps={recaps.length}
         totalSkTemplates={SK_TEMPLATES.length}
         savedSkCount={skDocs.length}
         publishedSkCount={publishedSkCount}
+        academicYearsCount={academicYears.length}
+        totalKuotaPerTahun={getMasterTotalKuota(masterData)}
+        maxSiswaPerRombel={masterData.maxSiswaPerRombel}
         onOpenInduk={() => {
           setActiveTab('induk');
           setWorkspace('induk');
+        }}
+        onOpenDashboard3Tahun={() => {
+          setRekapSection('rekap');
+          setWorkspace('dashboard3tahun');
         }}
         onOpenSk={() => {
           setSkSection('all');
           setSkBidang('ALL');
           setWorkspace('sk');
         }}
+        onOpenMaster={() => {
+          setRekapSection('master');
+          setWorkspace('dashboard3tahun');
+        }}
         onSignOut={() => void signOut(auth)}
       />
+    );
+  }
+
+  // Combined Rekapitulasi 3 Tahun Terakhir & Kelola Master Data workspace
+  if (workspace === 'dashboard3tahun' || workspace === 'master') {
+    const activeRekapTab: 'rekap' | 'master' = workspace === 'master' ? 'master' : rekapSection;
+    const rekapNavItems: { key: 'rekap' | 'master'; label: string }[] = [
+      { key: 'rekap', label: 'Rekapitulasi 3 Tahun' },
+      { key: 'master', label: 'Kelola Master Data' },
+    ];
+
+    return (
+      <div className="min-h-screen bg-[#F4F6F9] flex flex-col">
+        <header className="sticky top-0 z-30 bg-white border-b border-slate-200 px-4 lg:px-8 h-16 flex items-center justify-between gap-6">
+          <div className="flex items-center gap-3 min-w-0">
+            <button
+              type="button"
+              onClick={() => {
+                setRekapSection('rekap');
+                setWorkspace('dashboard3tahun');
+              }}
+              className="text-lg font-bold tracking-tight text-violet-700 whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <span className="hidden sm:inline">Rekapitulasi 3 Tahun Terakhir</span>
+              <span className="sm:hidden">Rekap 3 Tahun</span>
+            </button>
+          </div>
+
+          <nav className="hidden md:flex items-center gap-6" aria-label="Navigasi Rekapitulasi dan Master Data">
+            {rekapNavItems.map((item) => {
+              const active = activeRekapTab === item.key;
+              return (
+                <button
+                  key={item.key}
+                  type="button"
+                  onClick={() => {
+                    setRekapSection(item.key);
+                    setWorkspace('dashboard3tahun');
+                  }}
+                  className={`text-sm font-medium py-5 border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                    active
+                      ? 'text-violet-700 border-violet-700'
+                      : 'text-slate-600 border-transparent hover:text-slate-900'
+                  }`}
+                >
+                  {item.label}
+                </button>
+              );
+            })}
+          </nav>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <ThemeToggle theme={theme} onToggle={toggleTheme} />
+            <PWAInstallButton />
+            <button
+              type="button"
+              onClick={() => setWorkspace('portal')}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <LayoutGrid className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Ganti Dashboard</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => void signOut(auth)}
+              title={`Keluar (${user.email || 'Pengguna'})`}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:text-slate-900 hover:bg-slate-100 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <LogOut className="w-4 h-4" />
+              <span className="hidden sm:inline">Keluar</span>
+            </button>
+          </div>
+        </header>
+
+        <nav
+          className="md:hidden bg-white border-b border-slate-200 px-3 py-1.5 flex items-center gap-1 overflow-x-auto"
+          aria-label="Navigasi Seluler Rekapitulasi"
+        >
+          {rekapNavItems.map((item) => {
+            const active = activeRekapTab === item.key;
+            return (
+              <button
+                key={item.key}
+                type="button"
+                onClick={() => {
+                  setRekapSection(item.key);
+                  setWorkspace('dashboard3tahun');
+                }}
+                className={`px-3 py-1.5 text-xs font-semibold rounded-md whitespace-nowrap shrink-0 cursor-pointer ${
+                  active ? 'bg-violet-700 text-white' : 'text-slate-600 hover:bg-slate-100'
+                }`}
+              >
+                {item.label}
+              </button>
+            );
+          })}
+        </nav>
+
+        <main className="flex-1 w-full max-w-[1440px] mx-auto px-4 lg:px-8 py-6">
+          {activeRekapTab === 'rekap' ? (
+            <Dashboard3TahunView
+              ownerUid={uid}
+              activeYearCode={activeYearCode}
+              academicYears={academicYears}
+              students={students}
+              recaps={recaps}
+              masterData={masterData}
+              onOpenMasterData={() => {
+                setRekapSection('master');
+                setWorkspace('dashboard3tahun');
+              }}
+              onSaveSnapshot={async (tahunCode) => {
+                const yearStudents = students.filter((s) => s.tahunCode === tahunCode);
+                if (yearStudents.length === 0) {
+                  showToast('Data Kosong', `Tidak ada siswa aktif di tahun ${formatYearLabel(tahunCode)} untuk diarsipkan.`, 'important');
+                  return;
+                }
+                await handleSaveSnapshot({
+                  tahunCode,
+                  snapshotName: `Rekapan ${formatYearLabel(tahunCode)}`,
+                  notes: 'Disimpan dari Rekapitulasi 3 Tahun Terakhir',
+                  students: yearStudents,
+                  activities,
+                });
+              }}
+              onOpenYearInduk={(code) => {
+                if (academicYears.some((y) => y.code === code)) {
+                  setActiveYearCode(code);
+                  setActiveTab('induk');
+                  setWorkspace('induk');
+                } else {
+                  setWorkspace('induk');
+                  setActiveTab('induk');
+                  setNewYearCode(code);
+                  setYearError(null);
+                  setYearModalOpen(true);
+                }
+              }}
+            />
+          ) : (
+            <MasterDataView
+              masterData={masterData}
+              academicYears={academicYears}
+              students={students}
+              pendaftarMap={pendaftarMap}
+              activeYearCode={activeYearCode}
+              onSaveMaster={async (next) => {
+                const clean = normalizeMasterData(next);
+                setMasterData(clean);
+                cacheMasterData(clean);
+                await saveMasterData(clean);
+                showToast('Master Data Disimpan', 'Pengaturan sekolah & jurusan berhasil disinkronkan.', 'info');
+              }}
+              onSavePendaftarMap={async (nextMap) => {
+                setPendaftarMap(nextMap);
+                cachePendaftarMap(nextMap);
+                await saveSkPendaftarMap(nextMap);
+                showToast('Data Pendaftar Disimpan', 'Jumlah pendaftar 3 tahun berhasil disinkronkan.', 'info');
+              }}
+              onSyncKompetensiToInduk={async (jurusan, newKD) => {
+                const targets = students.filter(
+                  (s) => s.tahunCode === activeYearCode && s.jurusan === jurusan
+                );
+                const updated = await bulkUpdateKompetensiDasarByJurusan(targets, newKD);
+                showToast(
+                  'Kode Kompetensi Disinkronkan',
+                  `${updated} siswa ${jurusan} diperbarui ke KD ${newKD}.`,
+                  'info'
+                );
+                return updated;
+              }}
+              onAddYear={async (code) => {
+                const created = await createAcademicYear(code);
+                if (created.code === '2027' && uid) {
+                  setHideDefault2027(false);
+                  try {
+                    window.localStorage.removeItem(`hide_default_2027_${uid}`);
+                  } catch {
+                    // Ignore storage error
+                  }
+                }
+                setActiveYearCode(created.code);
+                showToast('Tahun Ajaran Dibuat', `Sheet tahun ${created.label} siap digunakan.`, 'info');
+              }}
+              onDeleteYear={(yr) => handleOpenDeleteYear(yr, true)}
+              onOpenYearInduk={(code) => {
+                setActiveYearCode(code);
+                setActiveTab('induk');
+                setWorkspace('induk');
+              }}
+              onOpenDashboard3Tahun={() => {
+                setRekapSection('rekap');
+                setWorkspace('dashboard3tahun');
+              }}
+            />
+          )}
+        </main>
+
+        <footer className="border-t border-slate-200 bg-white px-4 lg:px-8 py-3 text-xs text-slate-500 flex flex-wrap items-center justify-between gap-2">
+          <span>
+            {activeRekapTab === 'rekap' ? 'Rekapitulasi 3 Tahun Terakhir' : 'Kelola Master Data'} · {masterData.namaSekolah}
+          </span>
+          <span>Masuk sebagai {user.displayName || user.email}</span>
+        </footer>
+
+        {toast && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="fixed bottom-5 right-5 z-50 w-full max-w-sm rounded-xl border p-4 shadow-lg flex items-start gap-3 bg-white border-slate-200 text-slate-900"
+          >
+            <Bell className="w-4 h-4 mt-0.5 shrink-0 text-violet-700" />
+            <div className="min-w-0 flex-1">
+              <div className="text-xs font-bold leading-snug">{toast.title}</div>
+              <div className="text-xs opacity-85 mt-0.5 leading-relaxed">{toast.message}</div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setToast(null)}
+              className="p-1 opacity-60 hover:opacity-100 cursor-pointer shrink-0"
+              aria-label="Tutup notifikasi"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
+      </div>
     );
   }
 
@@ -686,6 +1056,7 @@ export default function App() {
           </nav>
 
           <div className="flex items-center gap-2 shrink-0">
+            <ThemeToggle theme={theme} onToggle={toggleTheme} />
             <PWAInstallButton />
             <button
               type="button"
@@ -768,22 +1139,76 @@ export default function App() {
     );
   }
 
-  // Dedicated Dashboard Buku Induk Siswa (completely separate from Beranda SK)
-  const navItems: { key: ActiveTab; label: string }[] = [
-    { key: 'induk', label: 'Buku Induk' },
-    { key: 'dashboard3tahun', label: 'Dashboard 3 Tahun' },
-    { key: 'aktivitas', label: 'Aktivitas' },
-    { key: 'rekapan', label: 'Rekapan Tahunan' },
+  // Dedicated Dashboard Buku Induk Siswa (completely separate from Dashboard 3 Tahun & Beranda SK)
+  const navItems: {
+    key: ActiveTab;
+    label: string;
+    badge?: number;
+    icon: typeof BookOpen;
+    activeClass: string;
+    inactiveClass: string;
+    badgeActiveClass: string;
+    badgeInactiveClass: string;
+  }[] = [
+    {
+      key: 'induk',
+      label: 'Buku Induk',
+      icon: BookOpen,
+      activeClass:
+        'bg-gradient-to-r from-blue-600 to-indigo-600 text-white border-transparent shadow-sm',
+      inactiveClass:
+        theme === 'dark'
+          ? 'text-sky-300 bg-blue-950/50 border-blue-800/70 hover:bg-blue-900/60'
+          : 'text-blue-700 bg-blue-50 border-blue-200 hover:bg-blue-100',
+      badgeActiveClass: 'bg-white/25 text-white',
+      badgeInactiveClass: 'bg-blue-600 text-white',
+    },
+    {
+      key: 'aktivitas',
+      label: 'Aktivitas',
+      icon: Activity,
+      activeClass:
+        'bg-gradient-to-r from-emerald-600 to-teal-600 text-white border-transparent shadow-sm',
+      inactiveClass:
+        theme === 'dark'
+          ? 'text-emerald-300 bg-emerald-950/50 border-emerald-800/70 hover:bg-emerald-900/60'
+          : 'text-emerald-700 bg-emerald-50 border-emerald-200 hover:bg-emerald-100',
+      badgeActiveClass: 'bg-white/25 text-white',
+      badgeInactiveClass: 'bg-emerald-600 text-white',
+    },
+    {
+      key: 'rekapan',
+      label: 'Rekapan Tahunan',
+      icon: BarChart3,
+      activeClass:
+        'bg-gradient-to-r from-violet-600 to-purple-600 text-white border-transparent shadow-sm',
+      inactiveClass:
+        theme === 'dark'
+          ? 'text-violet-300 bg-violet-950/50 border-violet-800/70 hover:bg-violet-900/60'
+          : 'text-violet-700 bg-violet-50 border-violet-200 hover:bg-violet-100',
+      badgeActiveClass: 'bg-white/25 text-white',
+      badgeInactiveClass: 'bg-violet-600 text-white',
+    },
     {
       key: 'notifikasi',
-      label: unreadCount > 0 ? `Notifikasi (${unreadCount})` : 'Notifikasi',
+      label: 'Notifikasi',
+      badge: unreadCount > 0 ? unreadCount : undefined,
+      icon: Bell,
+      activeClass:
+        'bg-gradient-to-r from-amber-500 to-rose-500 text-white border-transparent shadow-sm',
+      inactiveClass:
+        theme === 'dark'
+          ? 'text-amber-300 bg-amber-950/50 border-amber-700/70 hover:bg-amber-900/50'
+          : 'text-amber-800 bg-amber-50 border-amber-300 hover:bg-amber-100',
+      badgeActiveClass: 'bg-white text-rose-600',
+      badgeInactiveClass: 'bg-rose-600 text-white',
     },
   ];
 
   return (
     <div className="min-h-screen bg-[#F4F6F9] flex flex-col">
       {/* Clean 3-Zone Top Bar Contract */}
-      <header className="sticky top-0 z-30 bg-white border-b border-slate-200 px-4 lg:px-8 h-16 flex items-center justify-between gap-8">
+      <header className="sticky top-0 z-30 bg-white border-b border-slate-200 px-4 lg:px-8 h-16 flex items-center justify-between gap-4">
         {/* Zone 1: Single-line Wordmark */}
         <button
           type="button"
@@ -793,30 +1218,56 @@ export default function App() {
           Induk Siswa {SCHOOL_NAME}
         </button>
 
-        {/* Zone 2: Concise single-line navigation links */}
-        <nav className="hidden md:flex items-center gap-6" aria-label="Navigasi Utama">
+        {/* Zone 2: Vibrant color-coded navigation pills */}
+        <nav className="hidden md:flex items-center gap-2" aria-label="Navigasi Utama">
           {navItems.map((item) => {
             const active = activeTab === item.key;
+            const Icon = item.icon;
             return (
               <button
                 key={item.key}
                 type="button"
                 onClick={() => setActiveTab(item.key)}
-                className={`text-sm font-medium py-5 border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                  active
-                    ? 'text-[#1E40AF] border-[#1E40AF]'
-                    : 'text-slate-600 border-transparent hover:text-slate-900'
+                className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold rounded-lg border transition-all whitespace-nowrap shrink-0 cursor-pointer ${
+                  active ? item.activeClass : item.inactiveClass
                 }`}
               >
-                {item.label}
+                <Icon className="w-3.5 h-3.5 shrink-0" />
+                <span>{item.label}</span>
+                {item.badge !== undefined && (
+                  <span
+                    className={`ml-0.5 px-1.5 py-0.5 text-[10px] font-bold font-mono tabular-nums leading-none rounded-full ${
+                      active ? item.badgeActiveClass : item.badgeInactiveClass
+                    }`}
+                  >
+                    {item.badge}
+                  </span>
+                )}
               </button>
             );
           })}
         </nav>
 
-        {/* Zone 3: Install PWA + Switch Dashboard + Sign Out */}
+        {/* Zone 3: Theme Toggle + Install PWA + Switch Dashboard + Sign Out */}
         <div className="flex items-center gap-2 shrink-0">
+          <ThemeToggle theme={theme} onToggle={toggleTheme} />
           <PWAInstallButton />
+          <button
+            type="button"
+            onClick={() => {
+              setRekapSection('master');
+              setWorkspace('dashboard3tahun');
+            }}
+            title="Buka Kelola Master Data Sekolah & Jurusan"
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              theme === 'dark'
+                ? 'text-cyan-200 bg-cyan-950/60 border-cyan-700/70 hover:bg-cyan-900/70'
+                : 'text-cyan-800 bg-cyan-50 border-cyan-200 hover:bg-cyan-100'
+            }`}
+          >
+            <Database className="w-3.5 h-3.5 shrink-0" />
+            <span className="hidden xl:inline">Data Master</span>
+          </button>
           <button
             type="button"
             onClick={() => setWorkspace('portal')}
@@ -839,26 +1290,50 @@ export default function App() {
 
       {/* Mobile Navigation Bar */}
       <nav
-        className="md:hidden bg-white border-b border-slate-200 px-3 py-1.5 flex items-center gap-1 overflow-x-auto"
+        className="md:hidden bg-white border-b border-slate-200 px-3 py-2 flex items-center gap-1.5 overflow-x-auto"
         aria-label="Navigasi Seluler"
       >
         {navItems.map((item) => {
           const active = activeTab === item.key;
+          const Icon = item.icon;
           return (
             <button
               key={item.key}
               type="button"
               onClick={() => setActiveTab(item.key)}
-              className={`px-3 py-1.5 text-xs font-semibold rounded-md whitespace-nowrap shrink-0 cursor-pointer ${
-                active
-                  ? 'bg-[#1E40AF] text-white'
-                  : 'text-slate-600 hover:bg-slate-100'
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold rounded-lg border whitespace-nowrap shrink-0 cursor-pointer transition-all ${
+                active ? item.activeClass : item.inactiveClass
               }`}
             >
-              {item.label}
+              <Icon className="w-3.5 h-3.5 shrink-0" />
+              <span>{item.label}</span>
+              {item.badge !== undefined && (
+                <span
+                  className={`px-1.5 py-0.5 text-[10px] font-bold font-mono tabular-nums leading-none rounded-full ${
+                    active ? item.badgeActiveClass : item.badgeInactiveClass
+                  }`}
+                >
+                  {item.badge}
+                </span>
+              )}
             </button>
           );
         })}
+        <button
+          type="button"
+          onClick={() => {
+            setRekapSection('master');
+            setWorkspace('dashboard3tahun');
+          }}
+          className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold rounded-lg border whitespace-nowrap shrink-0 cursor-pointer transition-all ${
+            theme === 'dark'
+              ? 'text-cyan-200 bg-cyan-950/60 border-cyan-700/70 hover:bg-cyan-900/70'
+              : 'text-cyan-800 bg-cyan-50 border-cyan-200 hover:bg-cyan-100'
+          }`}
+        >
+          <Database className="w-3.5 h-3.5 shrink-0" />
+          <span>Data Master</span>
+        </button>
       </nav>
 
       {/* Main Content */}
@@ -869,6 +1344,7 @@ export default function App() {
             academicYears={academicYears}
             students={students}
             loading={studentsLoading}
+            masterInfo={pdfMasterInfo}
             onSelectYear={setActiveYearCode}
             onAddYear={() => {
               const nextYr = String(
@@ -880,10 +1356,33 @@ export default function App() {
             }}
             onDeleteYear={handleOpenDeleteYear}
             onClearYearData={handleOpenClearYearData}
+            onUpdateYearLabel={async (yr, label) => {
+              const saved = await updateAcademicYearLabel(yr, label);
+              showToast(
+                'Sheet Diperbarui',
+                `Nama sheet tahun ${yr.code} diubah menjadi "${saved}".`,
+                'info'
+              );
+              return saved;
+            }}
             onAddStudent={(preset) => {
               setEditingStudent(null);
               setStudentPreset(preset ?? null);
               setStudentModalOpen(true);
+            }}
+            onEditStudent={(s) => {
+              setEditingStudent(s);
+              setStudentPreset(null);
+              setStudentModalOpen(true);
+            }}
+            onBatchUpdateStudents={async (changes) => {
+              const count = await batchUpdateStudentsInline(changes);
+              showToast(
+                'Perubahan Disimpan',
+                `${count} data siswa berhasil diperbarui dan disimpan.`,
+                'info'
+              );
+              return count;
             }}
             onSelectStudent={(s) => setSelectedStudentId(s.id)}
             onQuickStatus={handleQuickStatus}
@@ -900,30 +1399,12 @@ export default function App() {
           />
         )}
 
-        {activeTab === 'dashboard3tahun' && (
-          <Dashboard3TahunView
-            activeYearCode={activeYearCode}
-            academicYears={academicYears}
-            students={students}
-            recaps={recaps}
-            onOpenYearInduk={(code) => {
-              if (academicYears.some((y) => y.code === code)) {
-                setActiveYearCode(code);
-                setActiveTab('induk');
-              } else {
-                setNewYearCode(code);
-                setYearError(null);
-                setYearModalOpen(true);
-              }
-            }}
-          />
-        )}
-
         {activeTab === 'aktivitas' && (
           <AktivitasView
             activeYearCode={activeYearCode}
             students={students}
             activities={activities}
+            schoolName={masterData.namaSekolah}
             onLogActivity={handleLogActivity}
             onSelectStudent={(s) => setSelectedStudentId(s.id)}
           />
@@ -936,6 +1417,7 @@ export default function App() {
             students={students}
             activities={activities}
             recaps={recaps}
+            masterInfo={pdfMasterInfo}
             onSelectYear={setActiveYearCode}
             onSaveSnapshot={handleSaveSnapshot}
             onDeleteRecap={handleDeleteRecap}
@@ -968,6 +1450,11 @@ export default function App() {
         editingStudent={editingStudent}
         preset={studentPreset}
         existingStudents={yearStudents}
+        kompetensiOverrides={{
+          DKV: masterData.jurusanConfig.DKV.kodeKompetensi,
+          KPR: masterData.jurusanConfig.KPR.kodeKompetensi,
+          TSM: masterData.jurusanConfig.TSM.kodeKompetensi,
+        }}
         onClose={() => {
           setStudentModalOpen(false);
           setEditingStudent(null);
@@ -985,6 +1472,7 @@ export default function App() {
             : undefined
         }
         activities={activities}
+        schoolName={masterData.namaSekolah}
         onClose={() => setSelectedStudentId(null)}
         onEdit={(s) => {
           setEditingStudent(s);

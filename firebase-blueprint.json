@@ -543,7 +543,7 @@
       "properties": {
         "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
         "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
-        "assetType": { "type": "string", "enum": ["kop", "ttd", "stempel", "periodes"] },
+        "assetType": { "type": "string", "enum": ["kop", "ttd", "stempel", "periodes", "pendaftar"] },
         "enabled": { "type": "boolean" },
         "dataUrl": { "type": "string", "maxLength": 350000 },
         "periodes": {
@@ -551,10 +551,77 @@
           "maxItems": 30,
           "items": { "type": "string", "minLength": 4, "maxLength": 80 }
         },
+        "pendaftarJson": { "type": "string", "maxLength": 2000 },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "ownerId", "assetType", "enabled", "createdAt", "updatedAt"]
+    },
+    "MasterData": {
+      "title": "MasterData",
+      "description": "Data induk/referensi sekolah terpusat (identitas sekolah, kepala sekolah, standar maksimal siswa per rombel, serta konfigurasi jurusan DKV/KPR/TSM, kode kompetensi NISIN, kuota, dan rencana rombel).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "namaSekolah": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "npsn": { "type": "string", "maxLength": 20 },
+        "namaYayasan": { "type": "string", "maxLength": 160 },
+        "alamatSekolah": { "type": "string", "maxLength": 250 },
+        "kotaSekolah": { "type": "string", "maxLength": 80 },
+        "namaKepalaSekolah": { "type": "string", "maxLength": 120 },
+        "nipKepalaSekolah": { "type": "string", "maxLength": 60 },
+        "maxSiswaPerRombel": { "type": "integer" },
+        "jurusanConfig": { "type": "object" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "namaSekolah",
+        "npsn",
+        "namaYayasan",
+        "alamatSekolah",
+        "kotaSekolah",
+        "namaKepalaSekolah",
+        "nipKepalaSekolah",
+        "maxSiswaPerRombel",
+        "jurusanConfig",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PerkembanganOverride": {
+      "title": "PerkembanganOverride",
+      "description": "Koreksi manual opsional untuk jumlah rombel, siswa laki-laki (L), dan perempuan (P) per tingkat (Kelas 1/2/3), jurusan (DKV/KPR/TSM), rombel (I/II/III), dan tahun ajaran.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "tingkat": { "type": "integer", "enum": [1, 2, 3] },
+        "jurusan": { "type": "string", "enum": ["DKV", "KPR", "TSM"] },
+        "rombel": { "type": "string", "enum": ["I", "II", "III"] },
+        "tahunCode": { "type": "string", "minLength": 4, "maxLength": 4, "pattern": "^[0-9]{4}$" },
+        "rombelCount": { "type": "integer" },
+        "lCount": { "type": "integer" },
+        "pCount": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "tingkat",
+        "jurusan",
+        "rombel",
+        "tahunCode",
+        "rombelCount",
+        "lCount",
+        "pCount",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -589,6 +656,14 @@
     "/sk_settings/{settingId}": {
       "schema": { "$ref": "#/entities/SkSetting" },
       "description": "Pengaturan aset SK per akun (Kop Sekolah, Tanda Tangan, Stempel, dan Periode Manual) tersinkron ke semua perangkat."
+    },
+    "/master_data/{masterId}": {
+      "schema": { "$ref": "#/entities/MasterData" },
+      "description": "Master data sekolah terpusat per akun (identitas sekolah, penandatangan, standar siswa per rombel, dan konfigurasi jurusan DKV/KPR/TSM)."
+    },
+    "/perkembangan_overrides/{overrideId}": {
+      "schema": { "$ref": "#/entities/PerkembanganOverride" },
+      "description": "Koreksi manual per sel (tingkat, jurusan, rombel, tahun ajaran) untuk tabel Kelas 1, Kelas 2, dan Kelas 3."
     }
   }
 }

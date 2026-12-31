@@ -332,3 +332,32 @@ export async function saveStempelImageFile(file: File): Promise<string> {
   saveStempelEnabled(true);
   return output;
 }
+
+const PENDAFTAR_MAP_KEY = 'induk_pendaftar_per_tahun_v1';
+
+export function loadCachedPendaftarMap(): Record<string, number> {
+  try {
+    const raw = window.localStorage.getItem(PENDAFTAR_MAP_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== 'object') return {};
+    const out: Record<string, number> = {};
+    for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+      if (/^\d{4}(_(DKV|KPR|TSM))?$/.test(k) && typeof v === 'number' && Number.isFinite(v) && v >= 0) {
+        out[k] = Math.round(v);
+      }
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+export function cachePendaftarMap(map: Record<string, number>): void {
+  try {
+    window.localStorage.setItem(PENDAFTAR_MAP_KEY, JSON.stringify(map));
+  } catch {
+    // Ignore storage errors
+  }
+}
+

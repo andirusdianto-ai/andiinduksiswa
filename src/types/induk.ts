@@ -194,7 +194,7 @@ export interface SkDocument {
   updatedAt?: Timestamp | Date | null;
 }
 
-export type SkAssetType = 'kop' | 'ttd' | 'stempel' | 'periodes';
+export type SkAssetType = 'kop' | 'ttd' | 'stempel' | 'periodes' | 'pendaftar';
 
 export interface SkSetting {
   id: string;
@@ -203,8 +203,61 @@ export interface SkSetting {
   enabled: boolean;
   dataUrl?: string;
   periodes?: string[];
+  pendaftarJson?: string;
   createdAt?: Timestamp | Date | null;
   updatedAt?: Timestamp | Date | null;
 }
 
-export type ActiveTab = 'induk' | 'dashboard3tahun' | 'sk' | 'aktivitas' | 'rekapan' | 'notifikasi';
+export interface JurusanConfigItem {
+  nama: string;
+  kodeKompetensi: string;
+  kuotaPerTahun: number;
+  rencanaRombel: number;
+}
+
+export interface MasterData {
+  id: string;
+  ownerId: string;
+  namaSekolah: string;
+  npsn: string;
+  namaYayasan: string;
+  alamatSekolah: string;
+  kotaSekolah: string;
+  namaKepalaSekolah: string;
+  nipKepalaSekolah: string;
+  maxSiswaPerRombel: number;
+  jurusanConfig: Record<Jurusan, JurusanConfigItem>;
+  createdAt?: Timestamp | Date | null;
+  updatedAt?: Timestamp | Date | null;
+}
+
+export interface MasterDataInput {
+  namaSekolah: string;
+  npsn: string;
+  namaYayasan: string;
+  alamatSekolah: string;
+  kotaSekolah: string;
+  namaKepalaSekolah: string;
+  nipKepalaSekolah: string;
+  maxSiswaPerRombel: number;
+  jurusanConfig: Record<Jurusan, JurusanConfigItem>;
+}
+
+export interface PerkembanganCellOverride {
+  tingkat: Tingkat;
+  jurusan: Jurusan;
+  rombel: Rombel;
+  tahunCode: string;
+  rombelCount: number;
+  lCount: number;
+  pCount: number;
+}
+
+export interface PerkembanganOverride extends PerkembanganCellOverride {
+  id: string;
+  ownerId: string;
+  createdAt?: Timestamp | Date | null;
+  updatedAt?: Timestamp | Date | null;
+}
+
+export type ActiveTab = 'induk' | 'sk' | 'aktivitas' | 'rekapan' | 'notifikasi';
