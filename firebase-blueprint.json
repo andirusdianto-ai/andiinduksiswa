@@ -535,6 +535,26 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "SkSetting": {
+      "title": "SkSetting",
+      "description": "Pengaturan SK tersinkron lintas perangkat per akun (Kop Sekolah, Tanda Tangan, Stempel, dan daftar Periode Manual).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "assetType": { "type": "string", "enum": ["kop", "ttd", "stempel", "periodes"] },
+        "enabled": { "type": "boolean" },
+        "dataUrl": { "type": "string", "maxLength": 350000 },
+        "periodes": {
+          "type": "array",
+          "maxItems": 30,
+          "items": { "type": "string", "minLength": 4, "maxLength": 80 }
+        },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "assetType", "enabled", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -565,6 +585,10 @@
     "/sk_documents/{skId}": {
       "schema": { "$ref": "#/entities/SkDocument" },
       "description": "Draf dan arsip Surat Keputusan (SK) Kepala Sekolah / Yayasan tahun 2026."
+    },
+    "/sk_settings/{settingId}": {
+      "schema": { "$ref": "#/entities/SkSetting" },
+      "description": "Pengaturan aset SK per akun (Kop Sekolah, Tanda Tangan, Stempel, dan Periode Manual) tersinkron ke semua perangkat."
     }
   }
 }

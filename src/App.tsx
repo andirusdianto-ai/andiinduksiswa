@@ -16,6 +16,7 @@ import {
 } from './lib/firebase';
 import {
   bulkImportStudents,
+  checkUserIsAdminInDb,
   createAcademicYear,
   createStudent,
   deleteAcademicYear,
@@ -55,12 +56,14 @@ import { SK_TEMPLATES } from './lib/skTemplates';
 import { AuthGate } from './components/AuthGate';
 import { DashboardPortal } from './components/DashboardPortal';
 import { BukuIndukView } from './components/BukuIndukView';
+import { Dashboard3TahunView } from './components/Dashboard3TahunView';
 import { SkDashboardView } from './components/SkDashboardView';
 import { AktivitasView } from './components/AktivitasView';
 import { RekapanView } from './components/RekapanView';
 import { NotifikasiView } from './components/NotifikasiView';
 import { StudentModal, type StudentPreset } from './components/StudentModal';
 import { StudentDetailDrawer } from './components/StudentDetailDrawer';
+import { PWAInstallButton } from './components/PWAInstallButton';
 
 type WorkspaceMode = 'portal' | 'induk' | 'sk';
 
@@ -147,7 +150,23 @@ export default function App() {
   }, []);
 
   const uid = user?.uid ?? null;
-  const adminFlag = isUserAdmin(user?.email);
+  const [dbAdminFlag, setDbAdminFlag] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    if (!uid || !user?.emailVerified) {
+      setDbAdminFlag(false);
+      return;
+    }
+    void checkUserIsAdminInDb(uid).then((exists) => {
+      if (active) setDbAdminFlag(exists);
+    });
+    return () => {
+      active = false;
+    };
+  }, [uid, user?.emailVerified]);
+
+  const adminFlag = (isUserAdmin(user?.email) && Boolean(user?.emailVerified)) || dbAdminFlag;
 
   // Show transient toast helper
   function showToast(
@@ -215,8 +234,8 @@ export default function App() {
 
     const studentsCol = collection(db, 'students');
     const studentsQuery = adminFlag
-      ? query(studentsCol, limit(300))
-      : query(studentsCol, where('ownerId', '==', uid), limit(300));
+      ? query(studentsCol, limit(800))
+      : query(studentsCol, where('ownerId', '==', uid), limit(800));
 
     const unsubStudents = onSnapshot(
       studentsQuery,
@@ -667,6 +686,7 @@ export default function App() {
           </nav>
 
           <div className="flex items-center gap-2 shrink-0">
+            <PWAInstallButton />
             <button
               type="button"
               onClick={() => setWorkspace('portal')}
@@ -707,6 +727,7 @@ export default function App() {
 
         <main className="flex-1 w-full max-w-[1440px] mx-auto px-4 lg:px-8 py-6">
           <SkDashboardView
+            ownerUid={uid}
             savedDocs={skDocs}
             loading={skLoading}
             onSaveSk={handleSaveSk}
@@ -750,6 +771,7 @@ export default function App() {
   // Dedicated Dashboard Buku Induk Siswa (completely separate from Beranda SK)
   const navItems: { key: ActiveTab; label: string }[] = [
     { key: 'induk', label: 'Buku Induk' },
+    { key: 'dashboard3tahun', label: 'Dashboard 3 Tahun' },
     { key: 'aktivitas', label: 'Aktivitas' },
     { key: 'rekapan', label: 'Rekapan Tahunan' },
     {
@@ -792,8 +814,9 @@ export default function App() {
           })}
         </nav>
 
-        {/* Zone 3: Switch Dashboard + Sign Out */}
+        {/* Zone 3: Install PWA + Switch Dashboard + Sign Out */}
         <div className="flex items-center gap-2 shrink-0">
+          <PWAInstallButton />
           <button
             type="button"
             onClick={() => setWorkspace('portal')}
@@ -873,6 +896,25 @@ export default function App() {
                 'info'
               );
               return count;
+            }}
+          />
+        )}
+
+        {activeTab === 'dashboard3tahun' && (
+          <Dashboard3TahunView
+            activeYearCode={activeYearCode}
+            academicYears={academicYears}
+            students={students}
+            recaps={recaps}
+            onOpenYearInduk={(code) => {
+              if (academicYears.some((y) => y.code === code)) {
+                setActiveYearCode(code);
+                setActiveTab('induk');
+              } else {
+                setNewYearCode(code);
+                setYearError(null);
+                setYearModalOpen(true);
+              }
             }}
           />
         )}

@@ -1,5 +1,6 @@
 import { ArrowRight, BookOpen, FileSignature, LogOut } from 'lucide-react';
 import { SCHOOL_NAME } from '../lib/constants';
+import { PWAInstallButton } from './PWAInstallButton';
 
 interface DashboardPortalProps {
   userDisplayName: string;
@@ -38,14 +39,17 @@ export function DashboardPortal({
             Portal Administrasi Terpadu
           </span>
         </div>
-        <button
-          type="button"
-          onClick={onSignOut}
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:text-slate-900 hover:bg-slate-100 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-        >
-          <LogOut className="w-4 h-4" />
-          <span>Keluar</span>
-        </button>
+        <div className="flex items-center gap-2 shrink-0">
+          <PWAInstallButton />
+          <button
+            type="button"
+            onClick={onSignOut}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:text-slate-900 hover:bg-slate-100 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <LogOut className="w-4 h-4" />
+            <span>Keluar</span>
+          </button>
+        </div>
       </header>
 
       <main className="flex-1 w-full max-w-5xl mx-auto px-4 lg:px-8 py-10 lg:py-16 flex flex-col justify-center">
@@ -76,7 +80,7 @@ export function DashboardPortal({
                 Induk Siswa {SCHOOL_NAME}
               </h2>
               <p className="text-xs text-slate-600 mt-1.5 leading-relaxed">
-                Pengelolaan buku induk peserta didik Kelas 1, 2, 3 (DKV, KPR, TSM), deteksi data ganda (Nama, NISN, NISIN), nomor urut terakhir, pelacakan aktivitas real-time, rekapan tahunan, notifikasi, serta impor/ekspor Excel dan PDF.
+                Pengelolaan buku induk peserta didik Kelas 1, 2, 3 (DKV, KPR, TSM), deteksi data ganda (Nama, NISN, NISIN), nomor urut terakhir, Dashboard Data Siswa 3 Tahun Terakhir, pelacakan aktivitas real-time, rekapan tahunan, notifikasi, serta impor/ekspor Excel dan PDF.
               </p>
 
               <div className="grid grid-cols-3 gap-3 mt-5 pt-4 border-t border-slate-100 text-xs">

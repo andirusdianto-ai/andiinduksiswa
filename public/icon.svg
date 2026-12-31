@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#1E40AF"/>
+      <stop offset="100%" stop-color="#0F766E"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="96" fill="url(#bg)"/>
+  <!-- Open ledger / book body -->
+  <rect x="116" y="108" width="280" height="296" rx="26" fill="#FFFFFF"/>
+  <!-- Left blue binding spine -->
+  <rect x="116" y="108" width="44" height="296" rx="18" fill="#1E3A8A"/>
+  <rect x="142" y="108" width="18" height="296" fill="#1E3A8A"/>
+  <!-- Gold accent top bar -->
+  <rect x="184" y="148" width="176" height="32" rx="8" fill="#FACC15"/>
+  <!-- Clean ledger lines -->
+  <rect x="184" y="210" width="176" height="18" rx="9" fill="#1E40AF" opacity="0.88"/>
+  <rect x="184" y="248" width="136" height="18" rx="9" fill="#0F766E" opacity="0.72"/>
+  <rect x="184" y="286" width="160" height="18" rx="9" fill="#CBD5E1"/>
+  <rect x="184" y="324" width="118" height="18" rx="9" fill="#CBD5E1"/>
+  <!-- Verification checkmark badge -->
+  <circle cx="348" cy="340" r="28" fill="#047857"/>
+  <path d="M335 340l9 9 18-19" fill="none" stroke="#FFFFFF" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

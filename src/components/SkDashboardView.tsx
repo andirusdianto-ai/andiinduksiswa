@@ -1,4 +1,5 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { collection, limit, onSnapshot, query, where } from 'firebase/firestore';
 import {
   CalendarPlus,
   FileDown,
@@ -10,11 +11,22 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import type { SkBidang, SkDocument, SkPeriode, SkTemplate } from '../types/induk';
+import type { SkBidang, SkDocument, SkPeriode, SkSetting, SkTemplate } from '../types/induk';
 import { formatShortDateID } from '../lib/constants';
-import type { SkFormInput } from '../lib/firestoreService';
+import { db, handleFirestoreError, OperationType } from '../lib/firebase';
+import {
+  deleteSkAssetSetting,
+  saveSkAssetSetting,
+  saveSkCustomPeriodes,
+  toggleSkAssetEnabled,
+  type SkFormInput,
+} from '../lib/firestoreService';
 import {
   addCustomPeriode,
+  cacheCustomPeriodes,
+  cacheKopImage,
+  cacheStempelImage,
+  cacheTtdImage,
   clearKopImage,
   loadCustomPeriodes,
   loadKopEnabled,
@@ -26,6 +38,8 @@ import {
   removeCustomPeriode,
   saveKopEnabled,
   saveKopImageFile,
+  saveStempelEnabled,
+  saveTtdEnabled,
 } from '../lib/skAssets';
 import { exportSkDaftarArsipPDF, exportSkToPDF } from '../lib/skPdfExport';
 import {
@@ -39,6 +53,7 @@ import {
 import { SkEditorModal } from './SkEditorModal';
 
 interface SkDashboardViewProps {
+  ownerUid?: string | null;
   savedDocs: SkDocument[];
   loading: boolean;
   onSaveSk: (draft: SkFormInput) => Promise<void>;
@@ -49,6 +64,7 @@ interface SkDashboardViewProps {
 }
 
 export function SkDashboardView({
+  ownerUid,
   savedDocs,
   loading,
   onSaveSk,
@@ -119,6 +135,77 @@ export function SkDashboardView({
   const countPublished = savedDocs.filter((d) => d.status === 'diterbitkan').length;
   const countDrafts = savedDocs.filter((d) => d.status === 'draf').length;
 
+  useEffect(() => {
+    if (!ownerUid) return;
+    const settingsQuery = query(
+      collection(db, 'sk_settings'),
+      where('ownerId', '==', ownerUid),
+      limit(10)
+    );
+    const unsub = onSnapshot(
+      settingsQuery,
+      (snap) => {
+        for (const change of snap.docChanges()) {
+          if (change.type === 'removed') {
+            const removed = change.doc.data() as SkSetting;
+            if (removed.assetType === 'kop') {
+              setKopImage(null);
+              setKopEnabled(false);
+              cacheKopImage(null);
+              saveKopEnabled(false);
+            } else if (removed.assetType === 'ttd') {
+              setTtdImage(null);
+              setTtdEnabled(false);
+              cacheTtdImage(null);
+              saveTtdEnabled(false);
+            } else if (removed.assetType === 'stempel') {
+              setStempelImage(null);
+              setStempelEnabled(false);
+              cacheStempelImage(null);
+              saveStempelEnabled(false);
+            } else if (removed.assetType === 'periodes') {
+              setCustomPeriodes([]);
+              cacheCustomPeriodes([]);
+            }
+          }
+        }
+        for (const docSnap of snap.docs) {
+          const item = docSnap.data() as SkSetting;
+          if (item.assetType === 'kop') {
+            const url = item.dataUrl ? item.dataUrl : null;
+            setKopImage(url);
+            setKopEnabled(Boolean(item.enabled));
+            cacheKopImage(url);
+            saveKopEnabled(Boolean(item.enabled));
+          } else if (item.assetType === 'ttd') {
+            const url = item.dataUrl ? item.dataUrl : null;
+            setTtdImage(url);
+            setTtdEnabled(Boolean(item.enabled));
+            cacheTtdImage(url);
+            saveTtdEnabled(Boolean(item.enabled));
+          } else if (item.assetType === 'stempel') {
+            const url = item.dataUrl ? item.dataUrl : null;
+            setStempelImage(url);
+            setStempelEnabled(Boolean(item.enabled));
+            cacheStempelImage(url);
+            saveStempelEnabled(Boolean(item.enabled));
+          } else if (item.assetType === 'periodes' && Array.isArray(item.periodes)) {
+            const list = item.periodes
+              .filter((p): p is string => typeof p === 'string' && p.trim().length >= 4)
+              .map((p) => p.trim().slice(0, 80))
+              .slice(0, 30);
+            setCustomPeriodes(list);
+            cacheCustomPeriodes(list);
+          }
+        }
+      },
+      (err) => {
+        handleFirestoreError(err, OperationType.LIST, 'sk_settings');
+      }
+    );
+    return unsub;
+  }, [ownerUid]);
+
   async function handleUploadKop(file: File | null) {
     if (!file) return;
     setKopUploading(true);
@@ -127,6 +214,7 @@ export function SkDashboardView({
       const dataUrl = await saveKopImageFile(file);
       setKopImage(dataUrl);
       setKopEnabled(true);
+      await saveSkAssetSetting('kop', dataUrl, true);
     } catch (err) {
       setKopError(err instanceof Error ? err.message : 'Gagal mengunggah gambar Kop Sekolah.');
     } finally {
@@ -135,36 +223,65 @@ export function SkDashboardView({
     }
   }
 
-  function handleRemoveKop() {
+  async function handleRemoveKop() {
     clearKopImage();
     setKopImage(null);
     setKopEnabled(false);
     setKopError(null);
+    try {
+      await deleteSkAssetSetting('kop');
+    } catch (err) {
+      setKopError(err instanceof Error ? err.message : 'Gagal menghapus Kop dari database.');
+    }
   }
 
-  function handleToggleKop(enabled: boolean) {
+  async function handleToggleKop(enabled: boolean) {
     saveKopEnabled(enabled);
     setKopEnabled(enabled);
+    try {
+      await toggleSkAssetEnabled('kop', enabled, kopImage);
+    } catch (err) {
+      setKopError(err instanceof Error ? err.message : 'Gagal menyinkronkan status Kop.');
+    }
   }
 
-  function handleAddManualPeriode() {
+  async function handleAddManualPeriode() {
     const clean = newPeriodeText.trim();
     if (clean.length < 4) {
       setPeriodeNotice('Isi minimal 4 karakter, contoh: 2007/2008 atau 2007/2008 Semester Ganjil.');
       return;
     }
-    const next = addCustomPeriode(clean);
+    const next = addCustomPeriode(clean, customPeriodes);
     setCustomPeriodes(next);
     setSelectedPeriode(clean);
     setNewPeriodeText('');
-    setPeriodeNotice(`Periode "${clean}" aktif dan otomatis terisi saat membuat SK.`);
-    window.setTimeout(() => setPeriodeNotice(null), 4000);
+    try {
+      await saveSkCustomPeriodes(next);
+      setPeriodeNotice(`Periode "${clean}" tersimpan ke database dan aktif untuk semua perangkat.`);
+    } catch (err) {
+      setPeriodeNotice(
+        err instanceof Error
+          ? `Tersimpan lokal, gagal sinkron database: ${err.message}`
+          : 'Tersimpan lokal, gagal menyinkronkan ke database.'
+      );
+    }
+    window.setTimeout(() => setPeriodeNotice(null), 4500);
   }
 
-  function handleDeleteCustomPeriode(value: string) {
-    const next = removeCustomPeriode(value);
+  async function handleDeleteCustomPeriode(value: string) {
+    const next = removeCustomPeriode(value, customPeriodes);
     setCustomPeriodes(next);
     if (selectedPeriode === value) setSelectedPeriode('ALL');
+    try {
+      await saveSkCustomPeriodes(next);
+    } catch (err) {
+      setPeriodeNotice(
+        err instanceof Error
+          ? `Gagal menghapus periode di database: ${err.message}`
+          : 'Gagal menghapus periode di database.'
+      );
+      window.setTimeout(() => setPeriodeNotice(null), 4500);
+    }
   }
 
   function openTemplateEditor(tpl: SkTemplate) {
@@ -387,7 +504,7 @@ export function SkDashboardView({
                 <span>Upload Gambar Kop Sekolah</span>
               </h2>
               <p className="text-[11px] text-slate-500 mt-0.5">
-                Dipakai otomatis di bagian atas halaman 1 setiap PDF SK &amp; Rekap Arsip.
+                Tersinkron ke database akun untuk semua perangkat &amp; dipakai otomatis pada cetak PDF.
               </p>
             </div>
             <div className="flex items-center gap-2">
@@ -462,7 +579,7 @@ export function SkDashboardView({
               <span>Periode / Semester Manual</span>
             </h2>
             <p className="text-[11px] text-slate-500 mt-0.5">
-              Buat tahun ajaran/semester sendiri (misal: <span className="font-mono font-semibold text-slate-700">2007/2008</span> atau <span className="font-mono font-semibold text-slate-700">2007/2008 Semester Ganjil</span>).
+              Buat tahun ajaran/semester sendiri (misal: <span className="font-mono font-semibold text-slate-700">2007/2008</span>). Tersinkron ke database untuk semua perangkat.
             </p>
           </div>
 

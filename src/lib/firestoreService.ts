@@ -1233,4 +1233,133 @@ export async function deleteSkDocument(skId: string): Promise<void> {
   }
 }
 
+export async function checkUserIsAdminInDb(uid: string): Promise<boolean> {
+  if (!uid || !/^[a-zA-Z0-9_-]+$/.test(uid)) return false;
+  try {
+    const snap = await getDoc(doc(db, 'admins', uid));
+    return snap.exists();
+  } catch {
+    return false;
+  }
+}
 
+function makeSkSettingId(assetType: 'kop' | 'ttd' | 'stempel' | 'periodes', uid: string): string {
+  const safeUid = uid.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 100);
+  return `${assetType}_${safeUid}`;
+}
+
+export async function saveSkAssetSetting(
+  assetType: 'kop' | 'ttd' | 'stempel',
+  dataUrl: string,
+  enabled = true
+): Promise<void> {
+  const user = requireUser();
+  if (dataUrl.length > 350_000) {
+    throw new Error('Ukuran gambar melebihi batas sinkronisasi database (350 KB).');
+  }
+  const id = makeSkSettingId(assetType, user.uid);
+  const ref = doc(db, 'sk_settings', id);
+  try {
+    const snap = await getDoc(ref);
+    if (snap.exists()) {
+      await updateDoc(ref, {
+        enabled,
+        dataUrl,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(ref, {
+        id,
+        ownerId: user.uid,
+        assetType,
+        enabled,
+        dataUrl,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `sk_settings/${id}`);
+  }
+}
+
+export async function toggleSkAssetEnabled(
+  assetType: 'kop' | 'ttd' | 'stempel',
+  enabled: boolean,
+  fallbackDataUrl?: string | null
+): Promise<void> {
+  const user = requireUser();
+  const id = makeSkSettingId(assetType, user.uid);
+  const ref = doc(db, 'sk_settings', id);
+  try {
+    const snap = await getDoc(ref);
+    if (snap.exists()) {
+      await updateDoc(ref, {
+        enabled,
+        updatedAt: serverTimestamp(),
+      });
+    } else if (fallbackDataUrl && fallbackDataUrl.length <= 350_000) {
+      await setDoc(ref, {
+        id,
+        ownerId: user.uid,
+        assetType,
+        enabled,
+        dataUrl: fallbackDataUrl,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `sk_settings/${id}`);
+  }
+}
+
+export async function deleteSkAssetSetting(
+  assetType: 'kop' | 'ttd' | 'stempel'
+): Promise<void> {
+  const user = requireUser();
+  const id = makeSkSettingId(assetType, user.uid);
+  const ref = doc(db, 'sk_settings', id);
+  try {
+    const snap = await getDoc(ref);
+    if (!snap.exists()) return;
+    await deleteDoc(ref);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `sk_settings/${id}`);
+  }
+}
+
+export async function saveSkCustomPeriodes(periodes: string[]): Promise<void> {
+  const user = requireUser();
+  const id = makeSkSettingId('periodes', user.uid);
+  const ref = doc(db, 'sk_settings', id);
+  const clean = Array.from(
+    new Set(
+      periodes
+        .map((p) => p.trim().slice(0, 80))
+        .filter((p) => p.length >= 4)
+    )
+  ).slice(0, 30);
+  try {
+    const snap = await getDoc(ref);
+    if (snap.exists()) {
+      await updateDoc(ref, {
+        enabled: true,
+        periodes: clean,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(ref, {
+        id,
+        ownerId: user.uid,
+        assetType: 'periodes',
+        enabled: true,
+        periodes: clean,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `sk_settings/${id}`);
+  }
+}

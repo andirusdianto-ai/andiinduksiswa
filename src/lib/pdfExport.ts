@@ -85,9 +85,15 @@ function renderIndukTableOnCurrentPage(
     body: sorted.map((s) => {
       const info = dupMap.get(s.id);
       const flags: string[] = [];
-      if (info?.isDuplicateName) flags.push(`GANDA (x${info.nameCount})`);
-      if (info?.isDuplicateNisn) flags.push('NISN GANDA');
-      if (info?.isDuplicateNisin) flags.push('NISIN GANDA');
+      if (info?.isDuplicateNisin) {
+        const nos = info.otherNisinMatches.map((m) => m.no).join(', ');
+        flags.push(`NO. INDUK SAMA (x${info.nisinCount})${nos ? `\ndgn No. ${nos}` : ''}`);
+      }
+      if (info?.isDuplicateNisn) {
+        const nos = info.otherNisnMatches.map((m) => m.no).join(', ');
+        flags.push(`NISN SAMA${nos ? ` (No. ${nos})` : ''}`);
+      }
+      if (info?.isDuplicateName) flags.push(`NAMA SAMA (x${info.nameCount})`);
       return [
         s.no,
         s.keteranganAwal,
@@ -488,3 +494,121 @@ export function exportStudentTimelinePDF(
   const safeName = student.namaLengkap.replace(/[^a-zA-Z0-9]+/g, '_');
   doc.save(`Riwayat_${safeName}_${student.tahunCode}.pdf`);
 }
+
+export interface ThreeYearSummaryRow {
+  tahunCode: string;
+  tahunLabel: string;
+  sourceLabel: string;
+  total: number;
+  lCount: number;
+  pCount: number;
+  tsm: number;
+  dkv: number;
+  kpr: number;
+  k1: number;
+  k2: number;
+  k3: number;
+  smk: number;
+  santri: number;
+  pindah: number;
+  diterima: number;
+  belum: number;
+}
+
+export function exportDashboard3TahunPDF(params: {
+  rows: ThreeYearSummaryRow[];
+  jurusanFilter: string;
+}): void {
+  const { rows, jurusanFilter } = params;
+  if (rows.length === 0) return;
+
+  const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
+  const rangeLabel = `${rows[0].tahunLabel} s.d. ${rows[rows.length - 1].tahunLabel}`;
+  const printedAt = new Intl.DateTimeFormat('id-ID', {
+    day: '2-digit',
+    month: 'long',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  }).format(new Date());
+
+  doc.setFillColor(30, 64, 175);
+  doc.rect(0, 0, 297, 24, 'F');
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(14);
+  doc.setTextColor(255, 255, 255);
+  doc.text(`DASHBOARD DATA SISWA 3 TAHUN TERAKHIR — ${SCHOOL_NAME.toUpperCase()}`, 14, 11);
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(9);
+  doc.text(
+    `Periode: ${rangeLabel}   |   Filter Jurusan: ${jurusanFilter}   |   Dicetak: ${printedAt}`,
+    14,
+    18
+  );
+
+  const deltaText = (curr: number, prev: number | undefined): string => {
+    if (prev === undefined) return '-';
+    const diff = curr - prev;
+    if (diff === 0) return '0 (0%)';
+    const sign = diff > 0 ? '+' : '';
+    const pct = prev > 0 ? ` (${sign}${Math.round((diff / prev) * 100)}%)` : '';
+    return `${sign}${diff}${pct}`;
+  };
+
+  autoTable(doc, {
+    startY: 31,
+    head: [['Indikator Data Siswa', ...rows.map((r) => `${r.tahunLabel}\n(${r.tahunCode})`)]],
+    body: [
+      ['Total Siswa', ...rows.map((r) => String(r.total))],
+      ['Pertumbuhan vs Tahun Sebelumnya', ...rows.map((r, i) => deltaText(r.total, i > 0 ? rows[i - 1].total : undefined))],
+      ['Laki-laki (L)', ...rows.map((r) => String(r.lCount))],
+      ['Perempuan (P)', ...rows.map((r) => String(r.pCount))],
+      ['Jurusan TSM', ...rows.map((r) => String(r.tsm))],
+      ['Jurusan DKV', ...rows.map((r) => String(r.dkv))],
+      ['Jurusan KPR', ...rows.map((r) => String(r.kpr))],
+      ['Kelas 1 (X)', ...rows.map((r) => String(r.k1))],
+      ['Kelas 2 (XI)', ...rows.map((r) => String(r.k2))],
+      ['Kelas 3 (XII)', ...rows.map((r) => String(r.k3))],
+      ['Status SMK', ...rows.map((r) => String(r.smk))],
+      ['Status SANTRI', ...rows.map((r) => String(r.santri))],
+      ['Status PINDAH SEKOLAH', ...rows.map((r) => String(r.pindah))],
+      ['Status DITERIMA SEKOLAH', ...rows.map((r) => String(r.diterima))],
+      ['Status 0 (Belum Ditetapkan)', ...rows.map((r) => String(r.belum))],
+      ['Sumber Data', ...rows.map((r) => r.sourceLabel)],
+    ],
+    headStyles: { fillColor: [55, 96, 172], textColor: [255, 255, 255], halign: 'center', fontSize: 9 },
+    styles: { fontSize: 8.5, cellPadding: 2.3, lineColor: [203, 213, 225], lineWidth: 0.2 },
+    columnStyles: {
+      0: { fontStyle: 'bold', cellWidth: 78 },
+      1: { halign: 'center' },
+      2: { halign: 'center' },
+      3: { halign: 'center' },
+    },
+    didParseCell: (data) => {
+      if (data.section === 'body' && data.row.index === 0) {
+        data.cell.styles.fillColor = [239, 246, 255];
+        data.cell.styles.fontStyle = 'bold';
+      }
+      if (data.section === 'body' && data.row.index === 15) {
+        data.cell.styles.fillColor = [248, 250, 252];
+        data.cell.styles.textColor = [71, 85, 105];
+        data.cell.styles.fontSize = 7.5;
+      }
+    },
+    margin: { left: 14, right: 14 },
+  });
+
+  const finalY =
+    (doc as unknown as { lastAutoTable?: { finalY: number } }).lastAutoTable?.finalY ?? 150;
+  if (finalY < 170) {
+    doc.setFontSize(8.5);
+    doc.setTextColor(51, 65, 85);
+    doc.text('Mengetahui,', 224, finalY + 12);
+    doc.text(`Kepala ${SCHOOL_NAME}`, 224, finalY + 16);
+    doc.text('( ........................................... )', 224, finalY + 32);
+  }
+
+  const safeJur = jurusanFilter.replace(/[^a-zA-Z0-9]+/g, '_');
+  doc.save(`Dashboard_3_Tahun_SMK_Sabilillah_${rows[rows.length - 1].tahunCode}_${safeJur}.pdf`);
+}
+

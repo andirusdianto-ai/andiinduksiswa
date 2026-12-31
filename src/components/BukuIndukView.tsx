@@ -82,6 +82,8 @@ export function BukuIndukView({
   const [filterJk, setFilterJk] = useState<JenisKelamin | 'ALL'>('ALL');
   const [filterStatus, setFilterStatus] = useState<KeteranganStatus | 'ALL'>('ALL');
   const [onlyDuplicates, setOnlyDuplicates] = useState(false);
+  const [onlyDuplicateNisin, setOnlyDuplicateNisin] = useState(false);
+  const [showAllDupNisin, setShowAllDupNisin] = useState(false);
   const [filterMenuOpen, setFilterMenuOpen] = useState(false);
   const [kelasNumberingOpen, setKelasNumberingOpen] = useState(false);
   const [loadingSample, setLoadingSample] = useState(false);
@@ -102,7 +104,8 @@ export function BukuIndukView({
     (filterRombel !== 'ALL' ? 1 : 0) +
     (filterJk !== 'ALL' ? 1 : 0) +
     (filterStatus !== 'ALL' ? 1 : 0) +
-    (onlyDuplicates ? 1 : 0);
+    (onlyDuplicates ? 1 : 0) +
+    (onlyDuplicateNisin ? 1 : 0);
 
   function resetAllFilters() {
     setFilterTingkat('ALL');
@@ -111,8 +114,14 @@ export function BukuIndukView({
     setFilterJk('ALL');
     setFilterStatus('ALL');
     setOnlyDuplicates(false);
+    setOnlyDuplicateNisin(false);
     setSearch('');
   }
+
+  const duplicateNisinEntries = useMemo(
+    () => Array.from(dupSummary.groupsByNisin.entries()),
+    [dupSummary]
+  );
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -124,7 +133,10 @@ export function BukuIndukView({
       if (filterStatus !== 'ALL' && s.keteranganAwal !== filterStatus) {
         return false;
       }
-      if (onlyDuplicates) {
+      if (onlyDuplicateNisin) {
+        const info = dupSummary.byId.get(s.id);
+        if (!info?.isDuplicateNisin) return false;
+      } else if (onlyDuplicates) {
         const info = dupSummary.byId.get(s.id);
         if (!info?.isAnyDuplicate) return false;
       }
@@ -143,6 +155,7 @@ export function BukuIndukView({
     filterJk,
     filterStatus,
     onlyDuplicates,
+    onlyDuplicateNisin,
     dupSummary,
   ]);
 
@@ -224,36 +237,97 @@ export function BukuIndukView({
 
         {/* Duplicate Warning Banner (Nama, NISN, atau Nomor Induk/NISIN) */}
         {dupSummary.totalDuplicateRows > 0 && (
-          <div className="mt-4 px-4 py-3 rounded-lg bg-amber-50 border border-amber-300 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div className="flex items-start gap-2.5 text-xs text-amber-950">
-              <AlertTriangle className="w-4 h-4 text-amber-600 mt-0.5 shrink-0" />
-              <div>
-                <span className="font-bold">
-                  Terdeteksi {dupSummary.totalDuplicateRows} baris data ganda/sudah digunakan
-                </span>
-                <span className="block sm:inline sm:ml-1.5 text-amber-800">
-                  {[
-                    dupSummary.duplicateNameGroups > 0 ? `${dupSummary.duplicateNameGroups} nama sama` : null,
-                    dupSummary.duplicateNisnGroups > 0 ? `${dupSummary.duplicateNisnGroups} NISN sama` : null,
-                    dupSummary.duplicateNisinGroups > 0 ? `${dupSummary.duplicateNisinGroups} No. Induk/NISIN sama` : null,
-                  ]
-                    .filter(Boolean)
-                    .join(' · ')}{' '}
-                  pada {sheetShortLabel}.
-                </span>
+          <div className="mt-4 px-4 py-3 rounded-lg bg-amber-50 border border-amber-300 space-y-2.5">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-start gap-2.5 text-xs text-amber-950">
+                <AlertTriangle className="w-4 h-4 text-amber-600 mt-0.5 shrink-0" />
+                <div>
+                  <span className="font-bold">
+                    Terdeteksi {dupSummary.totalDuplicateRows} baris data ganda/sudah digunakan
+                  </span>
+                  <span className="block sm:inline sm:ml-1.5 text-amber-800">
+                    {[
+                      dupSummary.duplicateNameGroups > 0 ? `${dupSummary.duplicateNameGroups} nama sama` : null,
+                      dupSummary.duplicateNisnGroups > 0 ? `${dupSummary.duplicateNisnGroups} NISN sama` : null,
+                      dupSummary.duplicateNisinGroups > 0 ? `${dupSummary.duplicateNisinGroups} Nomor Induk (NISIN) sama` : null,
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')}{' '}
+                    pada {sheetShortLabel}.
+                  </span>
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                {dupSummary.duplicateNisinGroups > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOnlyDuplicateNisin((prev) => {
+                        const next = !prev;
+                        if (next) setOnlyDuplicates(false);
+                        return next;
+                      });
+                    }}
+                    className={`px-3 py-1.5 text-xs font-semibold rounded-md border transition-colors cursor-pointer whitespace-nowrap ${
+                      onlyDuplicateNisin
+                        ? 'bg-red-700 text-white border-red-700'
+                        : 'bg-white text-red-800 border-red-300 hover:bg-red-50'
+                    }`}
+                  >
+                    {onlyDuplicateNisin ? 'Semua Siswa' : `Filter No. Induk Sama (${dupSummary.duplicateNisinGroups})`}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOnlyDuplicates((prev) => {
+                      const next = !prev;
+                      if (next) setOnlyDuplicateNisin(false);
+                      return next;
+                    });
+                  }}
+                  className={`px-3 py-1.5 text-xs font-semibold rounded-md border transition-colors cursor-pointer whitespace-nowrap ${
+                    onlyDuplicates
+                      ? 'bg-amber-700 text-white border-amber-700'
+                      : 'bg-white text-amber-900 border-amber-400 hover:bg-amber-100'
+                  }`}
+                >
+                  {onlyDuplicates ? 'Tampilkan Semua Siswa' : 'Lihat Semua Data Ganda'}
+                </button>
               </div>
             </div>
-            <button
-              type="button"
-              onClick={() => setOnlyDuplicates((prev) => !prev)}
-              className={`px-3 py-1.5 text-xs font-semibold rounded-md border transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
-                onlyDuplicates
-                  ? 'bg-amber-700 text-white border-amber-700'
-                  : 'bg-white text-amber-900 border-amber-400 hover:bg-amber-100'
-              }`}
-            >
-              {onlyDuplicates ? 'Tampilkan Semua Siswa' : 'Lihat Data Ganda'}
-            </button>
+
+            {duplicateNisinEntries.length > 0 && (
+              <div className="pt-2 border-t border-amber-200/90 text-xs text-red-950 space-y-1">
+                <div className="font-semibold text-red-900">
+                  Keterangan Nomor Induk (NISIN) yang sama:
+                </div>
+                <ul className="space-y-1 pl-4 list-disc marker:text-red-500">
+                  {(showAllDupNisin ? duplicateNisinEntries : duplicateNisinEntries.slice(0, 5)).map(
+                    ([key, group]) => (
+                      <li key={key} className="leading-snug">
+                        <span className="font-mono font-bold text-red-800">{group[0].nisin}</span>{' '}
+                        <span className="text-red-900">dipakai oleh {group.length} siswa:</span>{' '}
+                        <span className="font-medium text-slate-900">
+                          {group.map((m) => `${m.namaLengkap} (No. ${m.no} · ${m.kelas})`).join(', ')}
+                        </span>
+                      </li>
+                    )
+                  )}
+                </ul>
+                {duplicateNisinEntries.length > 5 && (
+                  <button
+                    type="button"
+                    onClick={() => setShowAllDupNisin((prev) => !prev)}
+                    className="text-[11px] font-semibold text-red-800 hover:underline cursor-pointer pl-4"
+                  >
+                    {showAllDupNisin
+                      ? 'Tampilkan ringkas'
+                      : `Lihat ${duplicateNisinEntries.length - 5} Nomor Induk sama lainnya`}
+                  </button>
+                )}
+              </div>
+            )}
           </div>
         )}
 
@@ -857,12 +931,22 @@ export function BukuIndukView({
                               {student.namaLengkap}
                             </span>
                             {dupInfo?.isAnyDuplicate && (
-                              <span className="text-[11px] font-bold text-amber-800 whitespace-nowrap shrink-0">
-                                {dupInfo.isDuplicateName
-                                  ? `Ganda ×${dupInfo.nameCount}`
-                                  : dupInfo.isDuplicateNisin
-                                    ? 'NISIN ganda'
-                                    : 'NISN ganda'}
+                              <span className="inline-flex flex-wrap items-center justify-end gap-1 shrink-0">
+                                {dupInfo.isDuplicateNisin && (
+                                  <span className="text-[10px] font-bold text-red-800 bg-red-100 border border-red-200 px-1.5 py-0.5 rounded whitespace-nowrap">
+                                    No. Induk sama
+                                  </span>
+                                )}
+                                {dupInfo.isDuplicateName && (
+                                  <span className="text-[10px] font-bold text-amber-800 whitespace-nowrap">
+                                    Nama ×{dupInfo.nameCount}
+                                  </span>
+                                )}
+                                {!dupInfo.isDuplicateNisin && !dupInfo.isDuplicateName && dupInfo.isDuplicateNisn && (
+                                  <span className="text-[10px] font-bold text-amber-800 whitespace-nowrap">
+                                    NISN sama
+                                  </span>
+                                )}
                               </span>
                             )}
                           </button>
@@ -873,7 +957,7 @@ export function BukuIndukView({
                         </td>
 
                         <td
-                          className={`border-r border-slate-200 text-center font-mono tabular-nums px-2 ${
+                          className={`border-r border-slate-200 text-center font-mono tabular-nums px-2 py-1 ${
                             dupInfo?.isDuplicateNisn ? 'bg-amber-100/90 text-amber-950 font-bold' : 'text-slate-800'
                           }`}
                           title={
@@ -882,7 +966,12 @@ export function BukuIndukView({
                               : undefined
                           }
                         >
-                          {student.nisn}
+                          <div>{student.nisn}</div>
+                          {dupInfo?.isDuplicateNisn && (
+                            <div className="text-[10px] font-sans font-semibold text-amber-900 leading-tight mt-0.5">
+                              Sama dgn No. {dupInfo.otherNisnMatches.map((m) => m.no).join(', ')}
+                            </div>
+                          )}
                         </td>
 
                         <td className={`border-r-2 border-slate-300 text-center font-mono font-semibold px-2 ${jMeta.badgeTextClass}`}>
@@ -902,16 +991,24 @@ export function BukuIndukView({
                         </td>
 
                         <td
-                          className={`border-r border-slate-200 text-center font-mono tabular-nums font-medium px-2 ${
-                            dupInfo?.isDuplicateNisin ? 'bg-amber-100/90 text-amber-950 font-bold' : 'text-slate-900'
+                          className={`border-r border-slate-200 text-center font-mono tabular-nums font-medium px-2 py-1 ${
+                            dupInfo?.isDuplicateNisin
+                              ? 'bg-red-50 text-red-950 font-bold ring-1 ring-inset ring-red-300'
+                              : 'text-slate-900'
                           }`}
                           title={
                             dupInfo?.isDuplicateNisin
-                              ? `Nomor Induk (NISIN) sudah digunakan oleh: ${dupInfo.otherNisinMatches.map((m) => `${m.namaLengkap} (${m.kelas})`).join(', ')}`
+                              ? `Nomor Induk (NISIN) sama dengan: ${dupInfo.otherNisinMatches.map((m) => `${m.namaLengkap} (No. ${m.no} · ${m.kelas})`).join(', ')}`
                               : undefined
                           }
                         >
-                          {student.nisin}
+                          <div>{student.nisin}</div>
+                          {dupInfo?.isDuplicateNisin && (
+                            <div className="text-[10px] font-sans font-semibold text-red-800 leading-tight mt-0.5">
+                              No. Induk sama · dgn No.{' '}
+                              {dupInfo.otherNisinMatches.map((m) => m.no).join(', ')}
+                            </div>
+                          )}
                         </td>
 
                         <td className="text-center p-0">

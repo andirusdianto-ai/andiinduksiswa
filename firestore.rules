@@ -242,16 +242,44 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidSkSetting(data) {
+      return data.keys().hasAll(['id', 'ownerId', 'assetType', 'enabled', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerId', 'assetType', 'enabled', 'dataUrl', 'periodes', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && isValidId(data.ownerId)
+        && data.assetType in ['kop', 'ttd', 'stempel', 'periodes']
+        && data.enabled is bool
+        && (!('dataUrl' in data) || (
+          data.dataUrl is string
+          && data.dataUrl.size() <= 350000
+          && (
+            data.dataUrl.size() == 0 ||
+            (data.dataUrl.size() >= 23 && (
+              data.dataUrl[0:22] == 'data:image/png;base64,' ||
+              data.dataUrl[0:23] == 'data:image/jpeg;base64,' ||
+              data.dataUrl[0:23] == 'data:image/webp;base64,'
+            ))
+          )
+        ))
+        && (!('periodes' in data) || (
+          data.periodes is list
+          && data.periodes.size() <= 30
+          && (data.periodes.size() == 0 || (data.periodes[0] is string && data.periodes[0].size() >= 4 && data.periodes[0].size() <= 80))
+        ))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     // --- Collection: admins (read-only registry for RBAC checks) ---
     match /admins/{adminUid} {
-      allow get: if isValidId(adminUid) && (isOwner(adminUid) || isAdmin());
+      allow get: if isVerified() && isValidId(adminUid) && (isOwner(adminUid) || isAdmin());
       allow list: if isAdmin();
       allow write: if false;
     }
 
     // --- Collection: users (PII strictly isolated) ---
     match /users/{userId} {
-      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow get: if isVerified() && isValidId(userId) && (isOwner(userId) || isAdmin());
       allow list: if isAdmin();
       allow create: if isVerified()
         && isValidId(userId)
@@ -276,8 +304,8 @@ service cloud.firestore {
 
     // --- Collection: academic_years ---
     match /academic_years/{yearId} {
-      allow get: if isValidId(yearId) && isSignedIn() && (existing().ownerId == request.auth.uid || isAdmin());
-      allow list: if isSignedIn() && (resource.data.ownerId == request.auth.uid || isAdmin());
+      allow get: if isValidId(yearId) && isVerified() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isVerified() && (resource.data.ownerId == request.auth.uid || isAdmin());
       allow create: if isVerified()
         && isValidId(yearId)
         && isValidAcademicYear(incoming())
@@ -299,8 +327,8 @@ service cloud.firestore {
 
     // --- Collection: students ---
     match /students/{studentId} {
-      allow get: if isValidId(studentId) && isSignedIn() && (existing().ownerId == request.auth.uid || isAdmin());
-      allow list: if isSignedIn() && (resource.data.ownerId == request.auth.uid || isAdmin());
+      allow get: if isValidId(studentId) && isVerified() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isVerified() && (resource.data.ownerId == request.auth.uid || isAdmin());
       allow create: if isVerified()
         && isValidId(studentId)
         && isValidStudent(incoming())
@@ -328,8 +356,8 @@ service cloud.firestore {
 
     // --- Collection: activities (Real-time Student Activity Logs) ---
     match /activities/{activityId} {
-      allow get: if isValidId(activityId) && isSignedIn() && (existing().ownerId == request.auth.uid || isAdmin());
-      allow list: if isSignedIn() && (resource.data.ownerId == request.auth.uid || isAdmin());
+      allow get: if isValidId(activityId) && isVerified() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isVerified() && (resource.data.ownerId == request.auth.uid || isAdmin());
       allow create: if isVerified()
         && isValidId(activityId)
         && isValidActivity(incoming())
@@ -344,8 +372,8 @@ service cloud.firestore {
 
     // --- Collection: notifications (Real-time Important Activity Alerts) ---
     match /notifications/{notificationId} {
-      allow get: if isValidId(notificationId) && isSignedIn() && (existing().ownerId == request.auth.uid || isAdmin());
-      allow list: if isSignedIn() && (resource.data.ownerId == request.auth.uid || isAdmin());
+      allow get: if isValidId(notificationId) && isVerified() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isVerified() && (resource.data.ownerId == request.auth.uid || isAdmin());
       allow create: if isVerified()
         && isValidId(notificationId)
         && isValidNotification(incoming())
@@ -367,8 +395,8 @@ service cloud.firestore {
 
     // --- Collection: annual_recaps (Yearly Archive Snapshots) ---
     match /annual_recaps/{recapId} {
-      allow get: if isValidId(recapId) && isSignedIn() && (existing().ownerId == request.auth.uid || isAdmin());
-      allow list: if isSignedIn() && (resource.data.ownerId == request.auth.uid || isAdmin());
+      allow get: if isValidId(recapId) && isVerified() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isVerified() && (resource.data.ownerId == request.auth.uid || isAdmin());
       allow create: if isVerified()
         && isValidId(recapId)
         && isValidAnnualRecap(incoming())
@@ -390,8 +418,8 @@ service cloud.firestore {
 
     // --- Collection: sk_documents (SK Kepala Sekolah / Yayasan 2026) ---
     match /sk_documents/{skId} {
-      allow get: if isValidId(skId) && isSignedIn() && (existing().ownerId == request.auth.uid || isAdmin());
-      allow list: if isSignedIn() && (resource.data.ownerId == request.auth.uid || isAdmin());
+      allow get: if isValidId(skId) && isVerified() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isVerified() && (resource.data.ownerId == request.auth.uid || isAdmin());
       allow create: if isVerified()
         && isValidId(skId)
         && isValidSkDocument(incoming())
@@ -417,6 +445,34 @@ service cloud.firestore {
         ]);
       allow delete: if isVerified()
         && isValidId(skId)
+        && (existing().ownerId == request.auth.uid || isAdmin());
+    }
+
+    // --- Collection: sk_settings (Synced Kop, TTD, Stempel & Periode Manual per akun) ---
+    match /sk_settings/{settingId} {
+      allow get: if isValidId(settingId) && isVerified() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isVerified() && (resource.data.ownerId == request.auth.uid || isAdmin());
+      allow create: if isVerified()
+        && isValidId(settingId)
+        && isValidSkSetting(incoming())
+        && incoming().id == settingId
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified()
+        && isValidId(settingId)
+        && isValidSkSetting(incoming())
+        && (existing().ownerId == request.auth.uid || isAdmin())
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().assetType == existing().assetType
+        && (!('createdAt' in existing()) || incoming().createdAt == existing().createdAt)
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'enabled', 'dataUrl', 'periodes', 'updatedAt'
+        ]);
+      allow delete: if isVerified()
+        && isValidId(settingId)
         && (existing().ownerId == request.auth.uid || isAdmin());
     }
   }

@@ -39,6 +39,10 @@ export interface DuplicateSummary {
   totalDuplicateRows: number;
   /** Map of normalized name -> students list (only length >= 2) */
   groupsByName: Map<string, Student[]>;
+  /** Map of normalized Nomor Induk (NISIN) -> students list (only length >= 2) */
+  groupsByNisin: Map<string, Student[]>;
+  /** Map of NISN -> students list (only length >= 2) */
+  groupsByNisn: Map<string, Student[]>;
 }
 
 /**
@@ -74,6 +78,8 @@ export function detectDuplicates(students: Student[]): DuplicateSummary {
 
   const byId = new Map<string, DuplicateInfo>();
   const groupsByName = new Map<string, Student[]>();
+  const groupsByNisn = new Map<string, Student[]>();
+  const groupsByNisin = new Map<string, Student[]>();
   let duplicateStudentCount = 0;
   let duplicateNisnGroups = 0;
   let duplicateNisinGroups = 0;
@@ -85,11 +91,17 @@ export function detectDuplicates(students: Student[]): DuplicateSummary {
       duplicateStudentCount += list.length;
     }
   }
-  for (const list of byNisn.values()) {
-    if (list.length >= 2) duplicateNisnGroups += 1;
+  for (const [key, list] of byNisn.entries()) {
+    if (list.length >= 2) {
+      groupsByNisn.set(key, list);
+      duplicateNisnGroups += 1;
+    }
   }
-  for (const list of byNisin.values()) {
-    if (list.length >= 2) duplicateNisinGroups += 1;
+  for (const [key, list] of byNisin.entries()) {
+    if (list.length >= 2) {
+      groupsByNisin.set(key, list);
+      duplicateNisinGroups += 1;
+    }
   }
 
   for (const s of students) {
@@ -122,9 +134,9 @@ export function detectDuplicates(students: Student[]): DuplicateSummary {
     }
 
     const conflictReasons: string[] = [];
-    if (isDuplicateName) conflictReasons.push(`Nama ganda ×${nameList.length}`);
-    if (isDuplicateNisn) conflictReasons.push(`NISN ganda ×${nisnList.length}`);
-    if (isDuplicateNisin) conflictReasons.push(`No. Induk/NISIN ganda ×${nisinList.length}`);
+    if (isDuplicateName) conflictReasons.push(`Nama sama ×${nameList.length}`);
+    if (isDuplicateNisn) conflictReasons.push(`NISN sama ×${nisnList.length}`);
+    if (isDuplicateNisin) conflictReasons.push(`Nomor Induk (NISIN) sama ×${nisinList.length}`);
 
     byId.set(s.id, {
       nameCount: nameList.length,
@@ -150,6 +162,8 @@ export function detectDuplicates(students: Student[]): DuplicateSummary {
     duplicateStudentCount,
     totalDuplicateRows,
     groupsByName,
+    groupsByNisin,
+    groupsByNisn,
   };
 }
 

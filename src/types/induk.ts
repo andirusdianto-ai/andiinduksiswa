@@ -194,4 +194,17 @@ export interface SkDocument {
   updatedAt?: Timestamp | Date | null;
 }
 
-export type ActiveTab = 'induk' | 'sk' | 'aktivitas' | 'rekapan' | 'notifikasi';
+export type SkAssetType = 'kop' | 'ttd' | 'stempel' | 'periodes';
+
+export interface SkSetting {
+  id: string;
+  ownerId: string;
+  assetType: SkAssetType;
+  enabled: boolean;
+  dataUrl?: string;
+  periodes?: string[];
+  createdAt?: Timestamp | Date | null;
+  updatedAt?: Timestamp | Date | null;
+}
+
+export type ActiveTab = 'induk' | 'dashboard3tahun' | 'sk' | 'aktivitas' | 'rekapan' | 'notifikasi';

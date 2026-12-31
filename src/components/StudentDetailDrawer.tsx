@@ -135,14 +135,32 @@ export function StudentDetailDrawer({
           {duplicateInfo?.isAnyDuplicate && (
             <div className="p-3.5 rounded-lg bg-amber-50 border border-amber-300 flex items-start gap-2.5 text-xs text-amber-950">
               <AlertTriangle className="w-4 h-4 text-amber-600 mt-0.5 shrink-0" />
-              <div>
+              <div className="space-y-1">
                 <div className="font-bold">
                   Peringatan: {duplicateInfo.conflictReasons.join(' · ')}
                 </div>
-                {duplicateInfo.otherMatches.length > 0 && (
-                  <p className="mt-1 text-amber-900 leading-relaxed">
-                    Sudah digunakan oleh:{' '}
-                    {duplicateInfo.otherMatches
+                {duplicateInfo.isDuplicateNisin && duplicateInfo.otherNisinMatches.length > 0 && (
+                  <p className="text-red-900 leading-relaxed">
+                    <span className="font-semibold">Nomor Induk ({student.nisin}) sama dengan:</span>{' '}
+                    {duplicateInfo.otherNisinMatches
+                      .map((m) => `${m.namaLengkap} (No. ${m.no} · ${m.kelas})`)
+                      .join(', ')}
+                    .
+                  </p>
+                )}
+                {duplicateInfo.isDuplicateNisn && duplicateInfo.otherNisnMatches.length > 0 && (
+                  <p className="text-amber-900 leading-relaxed">
+                    <span className="font-semibold">NISN ({student.nisn}) sama dengan:</span>{' '}
+                    {duplicateInfo.otherNisnMatches
+                      .map((m) => `${m.namaLengkap} (No. ${m.no} · ${m.kelas})`)
+                      .join(', ')}
+                    .
+                  </p>
+                )}
+                {duplicateInfo.isDuplicateName && duplicateInfo.otherNameMatches.length > 0 && (
+                  <p className="text-amber-900 leading-relaxed">
+                    <span className="font-semibold">Nama sama dengan:</span>{' '}
+                    {duplicateInfo.otherNameMatches
                       .map((m) => `${m.namaLengkap} (No. ${m.no} · ${m.kelas} · NISIN ${m.nisin})`)
                       .join(', ')}
                     .

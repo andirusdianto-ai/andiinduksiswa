@@ -15,7 +15,13 @@ import {
   X,
 } from 'lucide-react';
 import type { SkBidang, SkLampiranRow, SkStatus } from '../types/induk';
-import type { SkFormInput } from '../lib/firestoreService';
+import {
+  deleteSkAssetSetting,
+  saveSkAssetSetting,
+  saveSkCustomPeriodes,
+  toggleSkAssetEnabled,
+  type SkFormInput,
+} from '../lib/firestoreService';
 import { SK_BIDANG_META, SK_PERIODE_OPTIONS } from '../lib/skTemplates';
 import { exportSkToPDF } from '../lib/skPdfExport';
 import {
@@ -270,7 +276,8 @@ export function SkEditorModal({
       setLocalKopImage(dataUrl);
       setLocalKopEnabled(true);
       onKopChange?.(dataUrl, true);
-      setFeedback({ type: 'ok', text: 'Gambar Kop Sekolah berhasil diunggah dan aktif untuk cetak PDF.' });
+      await saveSkAssetSetting('kop', dataUrl, true);
+      setFeedback({ type: 'ok', text: 'Gambar Kop Sekolah tersimpan ke database dan aktif untuk cetak PDF di semua perangkat.' });
     } catch (err) {
       setFeedback({
         type: 'err',
@@ -282,17 +289,33 @@ export function SkEditorModal({
     }
   }
 
-  function handleRemoveKop() {
+  async function handleRemoveKop() {
     clearKopImage();
     setLocalKopImage(null);
     setLocalKopEnabled(false);
     onKopChange?.(null, false);
+    try {
+      await deleteSkAssetSetting('kop');
+    } catch (err) {
+      setFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Gagal menghapus gambar Kop dari database.',
+      });
+    }
   }
 
-  function handleToggleKop(enabled: boolean) {
+  async function handleToggleKop(enabled: boolean) {
     saveKopEnabled(enabled);
     setLocalKopEnabled(enabled);
     onKopChange?.(activeKopImage, enabled);
+    try {
+      await toggleSkAssetEnabled('kop', enabled, activeKopImage);
+    } catch (err) {
+      setFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Gagal menyinkronkan status Kop Sekolah.',
+      });
+    }
   }
 
   async function handleUploadTtd(file: File | null) {
@@ -304,7 +327,8 @@ export function SkEditorModal({
       setLocalTtdImage(dataUrl);
       setLocalTtdEnabled(true);
       onTtdChange?.(dataUrl, true);
-      setFeedback({ type: 'ok', text: 'Gambar Tanda Tangan berhasil diunggah dan aktif pada pratinjau serta PDF F4.' });
+      await saveSkAssetSetting('ttd', dataUrl, true);
+      setFeedback({ type: 'ok', text: 'Gambar Tanda Tangan tersimpan ke database dan aktif di semua perangkat.' });
     } catch (err) {
       setFeedback({
         type: 'err',
@@ -316,17 +340,33 @@ export function SkEditorModal({
     }
   }
 
-  function handleRemoveTtd() {
+  async function handleRemoveTtd() {
     clearTtdImage();
     setLocalTtdImage(null);
     setLocalTtdEnabled(false);
     onTtdChange?.(null, false);
+    try {
+      await deleteSkAssetSetting('ttd');
+    } catch (err) {
+      setFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Gagal menghapus Tanda Tangan dari database.',
+      });
+    }
   }
 
-  function handleToggleTtd(enabled: boolean) {
+  async function handleToggleTtd(enabled: boolean) {
     saveTtdEnabled(enabled);
     setLocalTtdEnabled(enabled);
     onTtdChange?.(activeTtdImage, enabled);
+    try {
+      await toggleSkAssetEnabled('ttd', enabled, activeTtdImage);
+    } catch (err) {
+      setFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Gagal menyinkronkan status Tanda Tangan.',
+      });
+    }
   }
 
   async function handleUploadStempel(file: File | null) {
@@ -338,7 +378,8 @@ export function SkEditorModal({
       setLocalStempelImage(dataUrl);
       setLocalStempelEnabled(true);
       onStempelChange?.(dataUrl, true);
-      setFeedback({ type: 'ok', text: 'Gambar Stempel berhasil diunggah dan aktif pada pratinjau serta PDF F4.' });
+      await saveSkAssetSetting('stempel', dataUrl, true);
+      setFeedback({ type: 'ok', text: 'Gambar Stempel tersimpan ke database dan aktif di semua perangkat.' });
     } catch (err) {
       setFeedback({
         type: 'err',
@@ -350,17 +391,33 @@ export function SkEditorModal({
     }
   }
 
-  function handleRemoveStempel() {
+  async function handleRemoveStempel() {
     clearStempelImage();
     setLocalStempelImage(null);
     setLocalStempelEnabled(false);
     onStempelChange?.(null, false);
+    try {
+      await deleteSkAssetSetting('stempel');
+    } catch (err) {
+      setFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Gagal menghapus Stempel dari database.',
+      });
+    }
   }
 
-  function handleToggleStempel(enabled: boolean) {
+  async function handleToggleStempel(enabled: boolean) {
     saveStempelEnabled(enabled);
     setLocalStempelEnabled(enabled);
     onStempelChange?.(activeStempelImage, enabled);
+    try {
+      await toggleSkAssetEnabled('stempel', enabled, activeStempelImage);
+    } catch (err) {
+      setFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Gagal menyinkronkan status Stempel.',
+      });
+    }
   }
 
   function buildPlainText(): string {
@@ -440,8 +497,9 @@ export function SkEditorModal({
     try {
       const cleanedPeriode = form.periode.trim();
       if (cleanedPeriode.length >= 4 && !SK_PERIODE_OPTIONS.includes(cleanedPeriode)) {
-        const nextList = addCustomPeriode(cleanedPeriode);
+        const nextList = addCustomPeriode(cleanedPeriode, externalCustomPeriodes);
         onCustomPeriodesChange?.(nextList);
+        await saveSkCustomPeriodes(nextList);
       }
       await onSave({
         ...form,

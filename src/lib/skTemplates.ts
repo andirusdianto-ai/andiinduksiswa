@@ -989,13 +989,10 @@ export function buildDefaultDraftFromTemplate(
     status: 'draf',
     namaSekolah: template.defaultNamaSekolah ?? 'SMK Sabilillah',
     namaYayasan:
-      template.defaultNamaYayasan ??
-      (template.issuer === 'Ketua Yayasan'
-        ? 'YAYASAN [NAMA YAYASAN]'
-        : 'YAYASAN PENDIDIKAN [NAMA YAYASAN]'),
+      template.defaultNamaYayasan ?? 'YAYASAN SABILILLAH',
     alamatSekolah:
       template.defaultAlamatSekolah ??
-      'Jl. [Alamat Lengkap Sekolah], Kec. [...], Kab./Kota [...], Telp. [...]',
+      'Kalimalang, Kalirejo, Gondangwetan, Pasuruan 67174 Jawa Timur · Telp. 081249021929',
     tempatDitetapkan: template.defaultTempatDitetapkan ?? 'Kalirejo',
     tanggalDitetapkan: template.defaultTanggalDitetapkan ?? tanggal,
     jabatanPenandatangan: template.issuer,

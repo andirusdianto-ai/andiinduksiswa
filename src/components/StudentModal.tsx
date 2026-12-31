@@ -533,8 +533,8 @@ export function StudentModal({
                   {previewNisin}
                 </div>
                 {nisinMatches.length > 0 && (
-                  <p className="mt-1 text-[10px] font-bold text-amber-900 leading-tight">
-                    No. Induk sudah dipakai!
+                  <p className="mt-1 text-[10px] font-bold text-red-800 leading-tight">
+                    Nomor Induk sama dengan: {nisinMatches.map((m) => `${m.namaLengkap} (${m.kelas})`).join(', ')}
                   </p>
                 )}
               </div>
