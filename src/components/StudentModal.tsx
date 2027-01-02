@@ -181,6 +181,7 @@ export function StudentModal({
       makeTingkatJurusanKey(nextTingkat, nextJurusan)
     );
     if (stat) {
+      setNo(stat.nextNo);
       setNoUrutSiswa(stat.nextNoUrut);
       setKodeJurusan(stat.nextKodeJurusan);
       setKompetensiDasar(getGroupKD(nextJurusan, stat.lastKompetensiDasar));
@@ -264,6 +265,7 @@ export function StudentModal({
   function applyGroupNext() {
     if (!selectedGroupStat) return;
     setAutoFollowClass(true);
+    setNo(selectedGroupStat.nextNo);
     setNoUrutSiswa(selectedGroupStat.nextNoUrut);
     setKodeJurusan(selectedGroupStat.nextKodeJurusan);
     setKompetensiDasar(getGroupKD(jurusan, selectedGroupStat.lastKompetensiDasar));
@@ -311,7 +313,7 @@ export function StudentModal({
           currKodeNum + 1,
           parsePositiveInt(selectedGroupStat?.nextKodeJurusan)
         );
-        setNo(Math.max(currNo + 1, numbering.globalNextNo));
+        setNo(Math.max(currNo + 1, selectedGroupStat?.nextNo ?? 1));
         setNamaLengkap('');
         setNisn('');
         setCatatan('');

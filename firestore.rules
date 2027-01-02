@@ -336,6 +336,23 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidMasterPegawai(data) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'nama', 'nipNiy', 'jabatan', 'keterangan', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'nama', 'nipNiy', 'jabatan', 'keterangan', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.ownerId)
+        && data.nama is string && data.nama.size() >= 2 && data.nama.size() <= 120
+        && data.nipNiy is string && data.nipNiy.size() <= 60
+        && data.jabatan is string && data.jabatan.size() <= 120
+        && data.keterangan is string && data.keterangan.size() <= 250
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     // --- Collection: admins (read-only registry for RBAC checks) ---
     match /admins/{adminUid} {
       allow get: if isVerified() && isValidId(adminUid) && (isOwner(adminUid) || isAdmin());
@@ -599,6 +616,33 @@ service cloud.firestore {
         ]);
       allow delete: if isVerified()
         && isValidId(overrideId)
+        && (existing().ownerId == request.auth.uid || isAdmin());
+    }
+
+    // --- Collection: pegawai (Master Data Pegawai / Guru untuk Lampiran I SK) ---
+    match /pegawai/{pegawaiId} {
+      allow get: if isValidId(pegawaiId) && isVerified() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isVerified() && (resource.data.ownerId == request.auth.uid || isAdmin());
+      allow create: if isVerified()
+        && isValidId(pegawaiId)
+        && isValidMasterPegawai(incoming())
+        && incoming().id == pegawaiId
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified()
+        && isValidId(pegawaiId)
+        && isValidMasterPegawai(incoming())
+        && (existing().ownerId == request.auth.uid || isAdmin())
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'nama', 'nipNiy', 'jabatan', 'keterangan', 'updatedAt'
+        ]);
+      allow delete: if isVerified()
+        && isValidId(pegawaiId)
         && (existing().ownerId == request.auth.uid || isAdmin());
     }
   }

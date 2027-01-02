@@ -22,6 +22,8 @@ import type {
   Jurusan,
   KeteranganStatus,
   MasterDataInput,
+  MasterPegawai,
+  MasterPegawaiInput,
   NotificationItem,
   Rombel,
   SkBidang,
@@ -1682,5 +1684,109 @@ export async function savePerkembanganOverridesBatch(params: {
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, 'perkembangan_overrides');
   }
+}
+
+function sanitizePegawaiInput(input: MasterPegawaiInput): MasterPegawaiInput {
+  const nama = input.nama.trim().slice(0, 120);
+  if (nama.length < 2) {
+    throw new Error('Nama pegawai minimal 2 karakter.');
+  }
+  return {
+    nama,
+    nipNiy: input.nipNiy.trim().slice(0, 60),
+    jabatan: input.jabatan.trim().slice(0, 120),
+    keterangan: input.keterangan.trim().slice(0, 250),
+  };
+}
+
+export async function createPegawai(input: MasterPegawaiInput): Promise<MasterPegawai> {
+  const user = requireUser();
+  const clean = sanitizePegawaiInput(input);
+  const id = makeSafeId('pgw');
+  const payload = {
+    id,
+    ownerId: user.uid,
+    ...clean,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+
+  try {
+    await setDoc(doc(db, 'pegawai', id), payload);
+    return {
+      id,
+      ownerId: user.uid,
+      ...clean,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `pegawai/${id}`);
+  }
+}
+
+export async function updatePegawai(
+  pegawaiId: string,
+  input: MasterPegawaiInput
+): Promise<void> {
+  requireUser();
+  const clean = sanitizePegawaiInput(input);
+  try {
+    await updateDoc(doc(db, 'pegawai', pegawaiId), {
+      ...clean,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `pegawai/${pegawaiId}`);
+  }
+}
+
+export async function deletePegawai(pegawaiId: string): Promise<void> {
+  requireUser();
+  try {
+    await deleteDoc(doc(db, 'pegawai', pegawaiId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `pegawai/${pegawaiId}`);
+  }
+}
+
+export async function bulkImportPegawai(
+  rows: MasterPegawaiInput[]
+): Promise<number> {
+  const user = requireUser();
+  const cleanRows = rows
+    .map((r) => ({
+      nama: r.nama.trim().slice(0, 120),
+      nipNiy: r.nipNiy.trim().slice(0, 60),
+      jabatan: r.jabatan.trim().slice(0, 120),
+      keterangan: r.keterangan.trim().slice(0, 250),
+    }))
+    .filter((r) => r.nama.length >= 2);
+
+  if (cleanRows.length === 0) return 0;
+
+  let written = 0;
+  const CHUNK = 400;
+  for (let i = 0; i < cleanRows.length; i += CHUNK) {
+    const slice = cleanRows.slice(i, i + CHUNK);
+    const batch = writeBatch(db);
+    for (const row of slice) {
+      const id = makeSafeId('pgw');
+      batch.set(doc(db, 'pegawai', id), {
+        id,
+        ownerId: user.uid,
+        ...row,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+    try {
+      await batch.commit();
+      written += slice.length;
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, 'pegawai');
+    }
+  }
+  return written;
 }
 

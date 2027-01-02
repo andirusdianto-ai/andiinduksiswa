@@ -13,10 +13,18 @@ import {
   Save,
   Trash2,
   Upload,
+  UserCheck,
   Users,
   X,
 } from 'lucide-react';
-import type { AcademicYear, Jurusan, MasterDataInput, Student } from '../types/induk';
+import type {
+  AcademicYear,
+  Jurusan,
+  MasterDataInput,
+  MasterPegawai,
+  MasterPegawaiInput,
+  Student,
+} from '../types/induk';
 import { formatYearLabel, getJurusanMeta } from '../lib/constants';
 import {
   DEFAULT_MASTER_DATA,
@@ -25,15 +33,18 @@ import {
 } from '../lib/masterData';
 import { exportMasterDataExcel, parseMasterImportFile } from '../lib/masterDataIo';
 import { PERKEMBANGAN_JURUSAN_ORDER } from '../lib/perkembanganSiswa';
+import { MasterPegawaiSection } from './MasterPegawaiSection';
 
-type MasterSection = 'identitas' | 'jurusan' | 'tahun' | 'pendaftar';
+export type MasterSection = 'identitas' | 'jurusan' | 'pegawai' | 'tahun' | 'pendaftar';
 
 interface MasterDataViewProps {
   masterData: MasterDataInput;
   academicYears: AcademicYear[];
   students: Student[];
   pendaftarMap: Record<string, number>;
+  pegawaiList: MasterPegawai[];
   activeYearCode: string;
+  initialSection?: MasterSection;
   onSaveMaster: (next: MasterDataInput) => Promise<void>;
   onSavePendaftarMap: (nextMap: Record<string, number>) => Promise<void>;
   onAddYear: (code: string) => Promise<void>;
@@ -41,6 +52,10 @@ interface MasterDataViewProps {
   onOpenYearInduk: (tahunCode: string) => void;
   onOpenDashboard3Tahun: () => void;
   onSyncKompetensiToInduk: (jurusan: Jurusan, newKD: string) => Promise<number>;
+  onCreatePegawai: (input: MasterPegawaiInput) => Promise<void>;
+  onUpdatePegawai: (id: string, input: MasterPegawaiInput) => Promise<void>;
+  onDeletePegawai: (id: string) => Promise<void>;
+  onBulkImportPegawai: (rows: MasterPegawaiInput[]) => Promise<number>;
 }
 
 export function MasterDataView({
@@ -48,7 +63,9 @@ export function MasterDataView({
   academicYears,
   students,
   pendaftarMap,
+  pegawaiList,
   activeYearCode,
+  initialSection,
   onSaveMaster,
   onSavePendaftarMap,
   onAddYear,
@@ -56,8 +73,18 @@ export function MasterDataView({
   onOpenYearInduk,
   onOpenDashboard3Tahun,
   onSyncKompetensiToInduk,
+  onCreatePegawai,
+  onUpdatePegawai,
+  onDeletePegawai,
+  onBulkImportPegawai,
 }: MasterDataViewProps) {
-  const [section, setSection] = useState<MasterSection>('identitas');
+  const [section, setSection] = useState<MasterSection>(initialSection ?? 'identitas');
+
+  useEffect(() => {
+    if (initialSection) {
+      setSection(initialSection);
+    }
+  }, [initialSection]);
   const [draft, setDraft] = useState<MasterDataInput>(() => normalizeMasterData(masterData));
   const [pendaftarDraft, setPendaftarDraft] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
@@ -68,7 +95,83 @@ export function MasterDataView({
   const [newYearInput, setNewYearInput] = useState('');
   const [addingYear, setAddingYear] = useState(false);
   const [anchorCode, setAnchorCode] = useState<string>('AUTO');
+  const [signerFormOpen, setSignerFormOpen] = useState(false);
+  const [signerNama, setSignerNama] = useState('');
+  const [signerNip, setSignerNip] = useState('');
+  const [signerJabatan, setSignerJabatan] = useState('Kepala Sekolah');
+  const [signerKeterangan, setSignerKeterangan] = useState('Penandatangan PDF / Laporan');
+  const [signerSaving, setSignerSaving] = useState(false);
+  const [signerError, setSignerError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const sortedPegawai = useMemo(
+    () => [...pegawaiList].sort((a, b) => a.nama.localeCompare(b.nama, 'id')),
+    [pegawaiList]
+  );
+
+  function applyPegawaiToKepala(pegawaiId: string) {
+    const picked = pegawaiList.find((p) => p.id === pegawaiId);
+    if (!picked) return;
+    setDraft((p) => ({
+      ...p,
+      namaKepalaSekolah: picked.nama.slice(0, 120),
+      nipKepalaSekolah: picked.nipNiy.slice(0, 60),
+    }));
+    setNotice({
+      tone: 'ok',
+      text: `Penandatangan diisi dari Data Pegawai: ${picked.nama}. Klik "Simpan Perubahan" untuk menyimpan ke Identitas Sekolah.`,
+    });
+  }
+
+  function openMasterSignerAdd() {
+    setSignerNama(draft.namaKepalaSekolah.trim());
+    setSignerNip(draft.nipKepalaSekolah.trim());
+    setSignerJabatan('Kepala Sekolah');
+    setSignerKeterangan('Penandatangan PDF / Laporan');
+    setSignerError(null);
+    setSignerFormOpen(true);
+  }
+
+  async function handleSaveMasterSigner() {
+    const nama = signerNama.trim().slice(0, 120);
+    if (nama.length < 2) {
+      setSignerError('Nama penandatangan minimal 2 karakter.');
+      return;
+    }
+    const nipNiy = signerNip.trim().slice(0, 60);
+    const jabatan = signerJabatan.trim().slice(0, 120);
+    const keterangan = signerKeterangan.trim().slice(0, 250);
+
+    const exists = pegawaiList.some(
+      (p) => p.nama.trim().toLowerCase() === nama.toLowerCase()
+    );
+    if (exists) {
+      setSignerError('Nama pegawai tersebut sudah ada di Data Pegawai. Pilih dari dropdown.');
+      return;
+    }
+
+    setSignerSaving(true);
+    setSignerError(null);
+    try {
+      await onCreatePegawai({ nama, nipNiy, jabatan, keterangan });
+      setDraft((p) => ({
+        ...p,
+        namaKepalaSekolah: nama,
+        nipKepalaSekolah: nipNiy,
+      }));
+      setSignerFormOpen(false);
+      setNotice({
+        tone: 'ok',
+        text: `${nama} berhasil ditambahkan & disimpan ke Data Pegawai. Klik "Simpan Perubahan" jika ingin memperbarui profil sekolah.`,
+      });
+    } catch (err) {
+      setSignerError(
+        err instanceof Error ? err.message : 'Gagal menyimpan penandatangan ke Data Pegawai.'
+      );
+    } finally {
+      setSignerSaving(false);
+    }
+  }
 
   // Sync draft when remote masterData updates
   useEffect(() => {
@@ -304,6 +407,7 @@ export function MasterDataView({
   const tabs: { key: MasterSection; label: string; icon: typeof Building2 }[] = [
     { key: 'identitas', label: 'Identitas Sekolah', icon: Building2 },
     { key: 'jurusan', label: 'Jurusan & Kuota', icon: GraduationCap },
+    { key: 'pegawai', label: `Data Pegawai (${pegawaiList.length})`, icon: UserCheck },
     { key: 'tahun', label: `Tahun Ajaran (${academicYears.length})`, icon: Calendar },
     {
       key: 'pendaftar',
@@ -566,8 +670,27 @@ export function MasterDataView({
               />
             </div>
 
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">Nama Kepala Sekolah (TTD PDF)</label>
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <label className="block text-xs font-semibold text-slate-700">
+                  Nama Kepala Sekolah (TTD PDF)
+                </label>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (signerFormOpen) {
+                      setSignerFormOpen(false);
+                      setSignerError(null);
+                    } else {
+                      openMasterSignerAdd();
+                    }
+                  }}
+                  className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-semibold text-blue-800 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded cursor-pointer whitespace-nowrap"
+                >
+                  <Plus className="w-3 h-3" />
+                  Tambah &amp; Simpan
+                </button>
+              </div>
               <input
                 type="text"
                 value={draft.namaKepalaSekolah}
@@ -575,6 +698,25 @@ export function MasterDataView({
                 className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
                 placeholder="Contoh: H. Ahmad Fauzi, S.Pd."
               />
+              <select
+                aria-label="Pilih Kepala Sekolah dari Data Pegawai"
+                value=""
+                onChange={(e) => {
+                  if (e.target.value) applyPegawaiToKepala(e.target.value);
+                }}
+                className="w-full px-2.5 py-1.5 text-xs text-blue-800 bg-blue-50/70 border border-blue-200 rounded-lg cursor-pointer"
+              >
+                <option value="">
+                  {sortedPegawai.length > 0
+                    ? `-- Pilih dari Data Pegawai (${sortedPegawai.length}) --`
+                    : '-- Data Pegawai masih kosong --'}
+                </option>
+                {sortedPegawai.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.nama}{p.jabatan ? ` (${p.jabatan})` : ''}
+                  </option>
+                ))}
+              </select>
             </div>
 
             <div>
@@ -587,6 +729,117 @@ export function MasterDataView({
                 placeholder="Contoh: 19800101 200501 1 001"
               />
             </div>
+
+            {signerFormOpen && (
+              <div className="md:col-span-2 p-4 rounded-lg bg-blue-50/70 border border-blue-200 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 text-xs font-bold text-blue-950">
+                    <UserCheck className="w-4 h-4 text-[#1E40AF]" />
+                    Tambah &amp; Simpan Penandatangan ke Data Pegawai
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSignerFormOpen(false);
+                      setSignerError(null);
+                    }}
+                    className="p-1 text-slate-500 hover:bg-blue-100 rounded cursor-pointer"
+                    aria-label="Tutup form tambah penandatangan"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                      Nama Lengkap <span className="text-red-500">*</span>
+                    </label>
+                    <input
+                      type="text"
+                      value={signerNama}
+                      onChange={(e) => setSignerNama(e.target.value.slice(0, 120))}
+                      placeholder="Contoh: H. Ahmad Fauzi, S.Pd."
+                      className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                      NIP / NIY
+                    </label>
+                    <input
+                      type="text"
+                      value={signerNip}
+                      onChange={(e) => setSignerNip(e.target.value.slice(0, 60))}
+                      placeholder="Opsional"
+                      className="w-full px-2.5 py-1.5 text-xs font-mono bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                      Jabatan / Peran
+                    </label>
+                    <input
+                      type="text"
+                      value={signerJabatan}
+                      onChange={(e) => setSignerJabatan(e.target.value.slice(0, 120))}
+                      placeholder="Kepala Sekolah"
+                      className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                      Keterangan
+                    </label>
+                    <input
+                      type="text"
+                      value={signerKeterangan}
+                      onChange={(e) => setSignerKeterangan(e.target.value.slice(0, 250))}
+                      placeholder="Penandatangan PDF / Laporan"
+                      className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+                    />
+                  </div>
+                </div>
+
+                {signerError && (
+                  <div className="text-[11px] text-red-700 bg-red-50 border border-red-200 rounded px-2.5 py-1.5">
+                    {signerError}
+                  </div>
+                )}
+
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setSection('pegawai')}
+                    className="text-[11px] font-semibold text-blue-800 hover:underline cursor-pointer"
+                  >
+                    Buka Tab Data Pegawai Lengkap →
+                  </button>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={signerSaving}
+                      onClick={() => {
+                        setSignerFormOpen(false);
+                        setSignerError(null);
+                      }}
+                      className="px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg cursor-pointer"
+                    >
+                      Batal
+                    </button>
+                    <button
+                      type="button"
+                      disabled={signerSaving}
+                      onClick={() => void handleSaveMasterSigner()}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-white bg-[#1E40AF] hover:bg-blue-800 disabled:opacity-60 rounded-lg cursor-pointer"
+                    >
+                      <Save className="w-3.5 h-3.5" />
+                      {signerSaving ? 'Menyimpan...' : 'Simpan ke Data Pegawai'}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
 
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1">
@@ -1002,6 +1255,16 @@ export function MasterDataView({
             </span>
           </div>
         </section>
+      )}
+
+      {section === 'pegawai' && (
+        <MasterPegawaiSection
+          pegawaiList={pegawaiList}
+          onCreatePegawai={onCreatePegawai}
+          onUpdatePegawai={onUpdatePegawai}
+          onDeletePegawai={onDeletePegawai}
+          onBulkImportPegawai={onBulkImportPegawai}
+        />
       )}
     </div>
   );

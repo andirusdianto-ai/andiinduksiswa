@@ -260,4 +260,22 @@ export interface PerkembanganOverride extends PerkembanganCellOverride {
   updatedAt?: Timestamp | Date | null;
 }
 
+export interface MasterPegawai {
+  id: string;
+  ownerId: string;
+  nama: string;
+  nipNiy: string;
+  jabatan: string;
+  keterangan: string;
+  createdAt?: Timestamp | Date | null;
+  updatedAt?: Timestamp | Date | null;
+}
+
+export interface MasterPegawaiInput {
+  nama: string;
+  nipNiy: string;
+  jabatan: string;
+  keterangan: string;
+}
+
 export type ActiveTab = 'induk' | 'sk' | 'aktivitas' | 'rekapan' | 'notifikasi';

@@ -10,11 +10,19 @@ import {
   Plus,
   Printer,
   Save,
+  Search,
   Trash2,
   Upload,
+  UserCheck,
   X,
 } from 'lucide-react';
-import type { SkBidang, SkLampiranRow, SkStatus } from '../types/induk';
+import type {
+  MasterPegawai,
+  MasterPegawaiInput,
+  SkBidang,
+  SkLampiranRow,
+  SkStatus,
+} from '../types/induk';
 import {
   deleteSkAssetSetting,
   saveSkAssetSetting,
@@ -62,6 +70,9 @@ interface SkEditorModalProps {
   stempelImage?: string | null;
   stempelEnabled?: boolean;
   customPeriodes?: string[];
+  pegawaiList?: MasterPegawai[];
+  onOpenMasterPegawai?: () => void;
+  onCreatePegawai?: (input: MasterPegawaiInput) => Promise<void>;
   onKopChange?: (img: string | null, enabled: boolean) => void;
   onTtdChange?: (img: string | null, enabled: boolean) => void;
   onStempelChange?: (img: string | null, enabled: boolean) => void;
@@ -81,6 +92,9 @@ export function SkEditorModal({
   stempelImage: externalStempelImage,
   stempelEnabled: externalStempelEnabled,
   customPeriodes: externalCustomPeriodes,
+  pegawaiList = [],
+  onOpenMasterPegawai,
+  onCreatePegawai,
   onKopChange,
   onTtdChange,
   onStempelChange,
@@ -114,6 +128,21 @@ export function SkEditorModal({
   const [selectedUploadedIdx, setSelectedUploadedIdx] = useState(0);
   const [diktumUploading, setDiktumUploading] = useState(false);
 
+  // Master Pegawai picker for Lampiran I
+  const [pegawaiPickerOpen, setPegawaiPickerOpen] = useState(false);
+  const [pegawaiSearch, setPegawaiSearch] = useState('');
+  const [selectedPegawaiIds, setSelectedPegawaiIds] = useState<string[]>([]);
+  const [replaceLampiranOnApply, setReplaceLampiranOnApply] = useState(false);
+
+  // Quick-add signer to Master Pegawai
+  const [signerFormOpen, setSignerFormOpen] = useState(false);
+  const [signerNama, setSignerNama] = useState('');
+  const [signerNip, setSignerNip] = useState('');
+  const [signerJabatan, setSignerJabatan] = useState('Kepala Sekolah');
+  const [signerKeterangan, setSignerKeterangan] = useState('');
+  const [signerSaving, setSignerSaving] = useState(false);
+  const [signerError, setSignerError] = useState<string | null>(null);
+
   const activeKopImage = externalKopImage !== undefined ? externalKopImage : localKopImage;
   const activeKopEnabled = externalKopEnabled !== undefined ? externalKopEnabled : localKopEnabled;
   const activeTtdImage = externalTtdImage !== undefined ? externalTtdImage : localTtdImage;
@@ -139,6 +168,12 @@ export function SkEditorModal({
       setDiktumFields(parseYayasanDiktum(initialDraft.menetapkan));
       setUploadedDiktumRows([]);
       setSelectedUploadedIdx(0);
+      setPegawaiPickerOpen(false);
+      setPegawaiSearch('');
+      setSelectedPegawaiIds([]);
+      setReplaceLampiranOnApply(false);
+      setSignerFormOpen(false);
+      setSignerError(null);
       setMode('edit');
       setFeedback(null);
       setCopied(false);
@@ -265,6 +300,140 @@ export function SkEditorModal({
         lampiran2Rows: (prev.lampiran2Rows ?? []).filter((_, i) => i !== idx),
       };
     });
+  }
+
+  function applyPegawaiToRow(idx: number, pegawaiId: string) {
+    const picked = pegawaiList.find((p) => p.id === pegawaiId);
+    if (!picked) return;
+    setForm((prev) => {
+      if (!prev) return prev;
+      const rows = prev.lampiranRows.map((r, i) =>
+        i === idx
+          ? {
+              nama: picked.nama,
+              nipNiy: picked.nipNiy,
+              jabatan: picked.jabatan,
+              keterangan: r.keterangan.trim() ? r.keterangan : picked.keterangan,
+            }
+          : r
+      );
+      return { ...prev, lampiranRows: rows };
+    });
+  }
+
+  function toggleSelectedPegawai(id: string) {
+    setSelectedPegawaiIds((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
+    );
+  }
+
+  function handleApplySelectedPegawai() {
+    if (selectedPegawaiIds.length === 0) return;
+    const chosenSet = new Set(selectedPegawaiIds);
+    const chosenRows: SkLampiranRow[] = [...pegawaiList]
+      .sort((a, b) => a.nama.localeCompare(b.nama, 'id'))
+      .filter((p) => chosenSet.has(p.id))
+      .map((p) => ({
+        nama: p.nama,
+        nipNiy: p.nipNiy,
+        jabatan: p.jabatan,
+        keterangan: p.keterangan,
+      }));
+
+    setForm((prev) => {
+      if (!prev) return prev;
+      return {
+        ...prev,
+        lampiranRows: replaceLampiranOnApply
+          ? chosenRows
+          : [...prev.lampiranRows, ...chosenRows],
+      };
+    });
+    setFeedback({
+      type: 'ok',
+      text: replaceLampiranOnApply
+        ? `Lampiran I diganti dengan ${chosenRows.length} pegawai dari Data Master.`
+        : `${chosenRows.length} pegawai dari Data Master ditambahkan ke Lampiran I.`,
+    });
+    setSelectedPegawaiIds([]);
+    setPegawaiPickerOpen(false);
+  }
+
+  function applyPegawaiToSigner(pegawaiId: string) {
+    const picked = pegawaiList.find((p) => p.id === pegawaiId);
+    if (!picked) return;
+    setForm((prev) => {
+      if (!prev) return prev;
+      return {
+        ...prev,
+        namaPenandatangan: picked.nama.slice(0, 120),
+        nipPenandatangan: picked.nipNiy.slice(0, 60),
+        jabatanPenandatangan: picked.jabatan.trim()
+          ? picked.jabatan.trim().slice(0, 100)
+          : prev.jabatanPenandatangan,
+      };
+    });
+    setFeedback({
+      type: 'ok',
+      text: `Penandatangan diisi otomatis dari Data Pegawai: ${picked.nama}.`,
+    });
+  }
+
+  function openSignerAddForm() {
+    if (!form) return;
+    setSignerNama(form.namaPenandatangan.trim());
+    setSignerNip(form.nipPenandatangan.trim());
+    setSignerJabatan(form.jabatanPenandatangan.trim() || 'Kepala Sekolah');
+    setSignerKeterangan('Penandatangan SK');
+    setSignerError(null);
+    setSignerFormOpen(true);
+  }
+
+  async function handleSaveNewSigner() {
+    if (!onCreatePegawai) return;
+    const nama = signerNama.trim().slice(0, 120);
+    if (nama.length < 2) {
+      setSignerError('Nama penandatangan minimal 2 karakter.');
+      return;
+    }
+    const nipNiy = signerNip.trim().slice(0, 60);
+    const jabatan = signerJabatan.trim().slice(0, 120);
+    const keterangan = signerKeterangan.trim().slice(0, 250);
+
+    const alreadyExists = pegawaiList.some(
+      (p) => p.nama.trim().toLowerCase() === nama.toLowerCase()
+    );
+    if (alreadyExists) {
+      setSignerError('Nama pegawai tersebut sudah ada di Data Pegawai. Pilih dari dropdown.');
+      return;
+    }
+
+    setSignerSaving(true);
+    setSignerError(null);
+    try {
+      await onCreatePegawai({ nama, nipNiy, jabatan, keterangan });
+      setForm((prev) =>
+        prev
+          ? {
+              ...prev,
+              namaPenandatangan: nama,
+              nipPenandatangan: nipNiy,
+              jabatanPenandatangan: jabatan ? jabatan.slice(0, 100) : prev.jabatanPenandatangan,
+            }
+          : prev
+      );
+      setSignerFormOpen(false);
+      setFeedback({
+        type: 'ok',
+        text: `${nama} berhasil ditambahkan & disimpan ke Data Pegawai serta dipasang sebagai penandatangan.`,
+      });
+    } catch (err) {
+      setSignerError(
+        err instanceof Error ? err.message : 'Gagal menyimpan penandatangan ke Data Pegawai.'
+      );
+    } finally {
+      setSignerSaving(false);
+    }
   }
 
   async function handleUploadKop(file: File | null) {
@@ -1069,12 +1238,41 @@ export function SkEditorModal({
                       <option value="Ketua Yayasan">Ketua Yayasan</option>
                       <option value="Kepala Sekolah">Kepala Sekolah</option>
                       <option value="Plt. Kepala Sekolah">Plt. Kepala Sekolah</option>
+                      {form.jabatanPenandatangan.trim() &&
+                        ![
+                          'Ketua Yayasan',
+                          'Kepala Sekolah',
+                          'Plt. Kepala Sekolah',
+                        ].includes(form.jabatanPenandatangan) && (
+                          <option value={form.jabatanPenandatangan}>
+                            {form.jabatanPenandatangan}
+                          </option>
+                        )}
                     </select>
                   </div>
-                  <div className="lg:col-span-3">
-                    <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                      Nama Penandatangan
-                    </label>
+                  <div className="lg:col-span-3 space-y-1.5">
+                    <div className="flex items-center justify-between gap-1.5">
+                      <label className="block text-[11px] font-semibold text-slate-700">
+                        Nama Penandatangan
+                      </label>
+                      {onCreatePegawai && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (signerFormOpen) {
+                              setSignerFormOpen(false);
+                              setSignerError(null);
+                            } else {
+                              openSignerAddForm();
+                            }
+                          }}
+                          className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] font-semibold text-teal-800 bg-teal-50 hover:bg-teal-100 border border-teal-200 rounded cursor-pointer whitespace-nowrap"
+                        >
+                          <Plus className="w-3 h-3" />
+                          Tambah &amp; Simpan
+                        </button>
+                      )}
+                    </div>
                     <input
                       type="text"
                       value={form.namaPenandatangan}
@@ -1083,6 +1281,27 @@ export function SkEditorModal({
                       maxLength={120}
                       className="w-full px-3 py-2 text-xs font-semibold border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-600"
                     />
+                    <select
+                      aria-label="Pilih Nama Penandatangan dari Data Pegawai"
+                      value=""
+                      onChange={(e) => {
+                        if (e.target.value) applyPegawaiToSigner(e.target.value);
+                      }}
+                      className="w-full px-2 py-1 text-[10px] text-teal-800 bg-teal-50/70 border border-teal-200 rounded cursor-pointer"
+                    >
+                      <option value="">
+                        {pegawaiList.length > 0
+                          ? `-- Pilih dari Data Pegawai (${pegawaiList.length}) --`
+                          : '-- Data Pegawai masih kosong --'}
+                      </option>
+                      {[...pegawaiList]
+                        .sort((a, b) => a.nama.localeCompare(b.nama, 'id'))
+                        .map((p) => (
+                          <option key={p.id} value={p.id}>
+                            {p.nama}{p.jabatan ? ` (${p.jabatan})` : ''}
+                          </option>
+                        ))}
+                    </select>
                   </div>
                   <div className="lg:col-span-2">
                     <label className="block text-[11px] font-semibold text-slate-700 mb-1">
@@ -1097,6 +1316,125 @@ export function SkEditorModal({
                       className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-600"
                     />
                   </div>
+
+                  {signerFormOpen && onCreatePegawai && (
+                    <div className="sm:col-span-2 lg:col-span-12 p-3.5 rounded-lg bg-teal-50/70 border border-teal-200 space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-1.5 text-xs font-bold text-teal-950">
+                          <UserCheck className="w-4 h-4 text-[#0F766E]" />
+                          Tambah &amp; Simpan Penandatangan ke Data Pegawai
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSignerFormOpen(false);
+                            setSignerError(null);
+                          }}
+                          className="p-1 text-slate-500 hover:bg-teal-100 rounded cursor-pointer"
+                          aria-label="Tutup form tambah penandatangan"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+                        <div>
+                          <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                            Nama Lengkap <span className="text-red-500">*</span>
+                          </label>
+                          <input
+                            type="text"
+                            value={signerNama}
+                            onChange={(e) => setSignerNama(e.target.value.slice(0, 120))}
+                            placeholder="Contoh: H. Ahmad Fauzi, S.Pd."
+                            className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-600"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                            NIP / NIY
+                          </label>
+                          <input
+                            type="text"
+                            value={signerNip}
+                            onChange={(e) => setSignerNip(e.target.value.slice(0, 60))}
+                            placeholder="Opsional"
+                            className="w-full px-2.5 py-1.5 text-xs font-mono bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-600"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                            Jabatan / Peran
+                          </label>
+                          <input
+                            type="text"
+                            value={signerJabatan}
+                            onChange={(e) => setSignerJabatan(e.target.value.slice(0, 120))}
+                            placeholder="Kepala Sekolah / Ketua Yayasan"
+                            className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-600"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                            Keterangan
+                          </label>
+                          <input
+                            type="text"
+                            value={signerKeterangan}
+                            onChange={(e) => setSignerKeterangan(e.target.value.slice(0, 250))}
+                            placeholder="Penandatangan SK"
+                            className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-600"
+                          />
+                        </div>
+                      </div>
+
+                      {signerError && (
+                        <div className="text-[11px] text-red-700 bg-red-50 border border-red-200 rounded px-2.5 py-1.5">
+                          {signerError}
+                        </div>
+                      )}
+
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        {onOpenMasterPegawai ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSignerFormOpen(false);
+                              onClose();
+                              onOpenMasterPegawai();
+                            }}
+                            className="text-[11px] font-semibold text-teal-800 hover:underline cursor-pointer"
+                          >
+                            Kelola Data Pegawai Lengkap →
+                          </button>
+                        ) : (
+                          <span />
+                        )}
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            disabled={signerSaving}
+                            onClick={() => {
+                              setSignerFormOpen(false);
+                              setSignerError(null);
+                            }}
+                            className="px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg cursor-pointer"
+                          >
+                            Batal
+                          </button>
+                          <button
+                            type="button"
+                            disabled={signerSaving}
+                            onClick={() => void handleSaveNewSigner()}
+                            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-white bg-[#0F766E] hover:bg-teal-800 disabled:opacity-60 rounded-lg cursor-pointer"
+                          >
+                            <Save className="w-3.5 h-3.5" />
+                            {signerSaving ? 'Menyimpan...' : 'Simpan ke Data Pegawai'}
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  )}
                   <div className="sm:col-span-2 lg:col-span-12">
                     <label className="block text-[11px] font-semibold text-slate-700 mb-1">
                       Tembusan (satu instansi/pihak per baris)
@@ -1246,15 +1584,176 @@ export function SkEditorModal({
                       Dicetak pada halaman ke-2 (Lembar Lampiran I) PDF resmi SK.
                     </p>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => addLampiranRow(1)}
-                    className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold text-[#0F766E] bg-teal-50 hover:bg-teal-100 rounded-lg cursor-pointer"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                    Tambah Baris Lampiran I
-                  </button>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setPegawaiPickerOpen((prev) => !prev)}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#0F766E] hover:bg-teal-800 rounded-lg cursor-pointer whitespace-nowrap"
+                    >
+                      <UserCheck className="w-3.5 h-3.5" />
+                      Ambil dari Data Pegawai ({pegawaiList.length})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => addLampiranRow(1)}
+                      className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold text-[#0F766E] bg-teal-50 hover:bg-teal-100 rounded-lg cursor-pointer whitespace-nowrap"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      Tambah Baris Lampiran I
+                    </button>
+                  </div>
                 </div>
+
+                {pegawaiPickerOpen && (() => {
+                  const q = pegawaiSearch.trim().toLowerCase();
+                  const sortedPegawai = [...pegawaiList].sort((a, b) =>
+                    a.nama.localeCompare(b.nama, 'id')
+                  );
+                  const visiblePegawai = q
+                    ? sortedPegawai.filter(
+                        (p) =>
+                          p.nama.toLowerCase().includes(q) ||
+                          p.nipNiy.toLowerCase().includes(q) ||
+                          p.jabatan.toLowerCase().includes(q)
+                      )
+                    : sortedPegawai;
+                  const allVisiblePicked =
+                    visiblePegawai.length > 0 &&
+                    visiblePegawai.every((p) => selectedPegawaiIds.includes(p.id));
+
+                  return (
+                    <div className="p-3.5 rounded-xl bg-teal-50/70 border border-teal-200 space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="text-xs font-bold text-teal-950">
+                          Pilih Pegawai dari Data Master untuk Lampiran I
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setPegawaiPickerOpen(false)}
+                          className="p-1 text-teal-800 hover:bg-teal-100 rounded cursor-pointer"
+                          aria-label="Tutup daftar pegawai"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+
+                      {pegawaiList.length === 0 ? (
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-teal-900 bg-white border border-teal-200 rounded-lg p-3">
+                          <span>
+                            Belum ada Data Master Pegawai. Tambahkan dulu di menu{' '}
+                            <strong>Data Master → Data Pegawai</strong> agar bisa dipilih tanpa input manual.
+                          </span>
+                          {onOpenMasterPegawai && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                onClose();
+                                onOpenMasterPegawai();
+                              }}
+                              className="px-3 py-1.5 text-xs font-semibold text-white bg-[#0F766E] hover:bg-teal-800 rounded-lg cursor-pointer whitespace-nowrap"
+                            >
+                              Buka Data Pegawai
+                            </button>
+                          )}
+                        </div>
+                      ) : (
+                        <>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <div className="relative flex-1 min-w-[200px]">
+                              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                              <input
+                                type="text"
+                                value={pegawaiSearch}
+                                onChange={(e) => setPegawaiSearch(e.target.value)}
+                                placeholder="Cari nama, NIP/NIY, atau jabatan..."
+                                className="w-full pl-8 pr-3 py-1.5 text-xs bg-white border border-teal-200 rounded-md focus:outline-none focus:ring-2 focus:ring-teal-600"
+                              />
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (allVisiblePicked) {
+                                  const visibleSet = new Set(visiblePegawai.map((p) => p.id));
+                                  setSelectedPegawaiIds((prev) =>
+                                    prev.filter((id) => !visibleSet.has(id))
+                                  );
+                                } else {
+                                  const merged = new Set([
+                                    ...selectedPegawaiIds,
+                                    ...visiblePegawai.map((p) => p.id),
+                                  ]);
+                                  setSelectedPegawaiIds(Array.from(merged));
+                                }
+                              }}
+                              className="px-2.5 py-1.5 text-[11px] font-semibold text-teal-900 bg-white border border-teal-300 hover:bg-teal-100 rounded-md cursor-pointer whitespace-nowrap"
+                            >
+                              {allVisiblePicked ? 'Kosongkan' : 'Pilih Semua'}
+                            </button>
+                          </div>
+
+                          <div className="max-h-44 overflow-y-auto bg-white border border-teal-200 rounded-lg divide-y divide-slate-100">
+                            {visiblePegawai.length === 0 ? (
+                              <div className="py-4 text-center text-xs text-slate-500">
+                                Tidak ada pegawai cocok dengan pencarian.
+                              </div>
+                            ) : (
+                              visiblePegawai.map((p) => {
+                                const checked = selectedPegawaiIds.includes(p.id);
+                                return (
+                                  <label
+                                    key={p.id}
+                                    className={`flex items-center gap-2.5 px-3 py-2 text-xs cursor-pointer hover:bg-teal-50/50 ${
+                                      checked ? 'bg-teal-50/80' : ''
+                                    }`}
+                                  >
+                                    <input
+                                      type="checkbox"
+                                      checked={checked}
+                                      onChange={() => toggleSelectedPegawai(p.id)}
+                                      className="rounded border-slate-300 text-[#0F766E] focus:ring-teal-600"
+                                    />
+                                    <div className="flex-1 min-w-0 grid grid-cols-1 sm:grid-cols-3 gap-x-3">
+                                      <span className="font-semibold text-slate-900 truncate">
+                                        {p.nama}
+                                      </span>
+                                      <span className="font-mono text-slate-600 truncate">
+                                        {p.nipNiy || '-'}
+                                      </span>
+                                      <span className="text-slate-600 truncate">
+                                        {p.jabatan || '-'}
+                                      </span>
+                                    </div>
+                                  </label>
+                                );
+                              })
+                            )}
+                          </div>
+
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <label className="inline-flex items-center gap-2 text-xs text-teal-950 cursor-pointer select-none">
+                              <input
+                                type="checkbox"
+                                checked={replaceLampiranOnApply}
+                                onChange={(e) => setReplaceLampiranOnApply(e.target.checked)}
+                                className="rounded border-teal-400 text-[#0F766E] focus:ring-teal-600"
+                              />
+                              Ganti seluruh baris Lampiran I yang ada saat ini
+                            </label>
+                            <button
+                              type="button"
+                              disabled={selectedPegawaiIds.length === 0}
+                              onClick={handleApplySelectedPegawai}
+                              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-white bg-[#0F766E] hover:bg-teal-800 disabled:opacity-50 rounded-lg cursor-pointer whitespace-nowrap"
+                            >
+                              <Check className="w-3.5 h-3.5" />
+                              Masukkan ke Lampiran I ({selectedPegawaiIds.length})
+                            </button>
+                          </div>
+                        </>
+                      )}
+                    </div>
+                  );
+                })()}
 
                 <input
                   type="text"
@@ -1287,16 +1786,35 @@ export function SkEditorModal({
                       ) : (
                         form.lampiranRows.map((row, idx) => (
                           <tr key={idx}>
-                            <td className="text-center font-mono text-slate-500">{idx + 1}</td>
-                            <td className="p-1.5">
+                            <td className="text-center font-mono text-slate-500 align-top pt-2.5">{idx + 1}</td>
+                            <td className="p-1.5 space-y-1">
                               <input
                                 type="text"
                                 value={row.nama}
                                 onChange={(e) => updateLampiranRow(1, idx, 'nama', e.target.value)}
                                 className="w-full px-2 py-1 text-xs border border-slate-200 rounded"
                               />
+                              {pegawaiList.length > 0 && (
+                                <select
+                                  aria-label={`Pilih dari Data Pegawai untuk baris ${idx + 1}`}
+                                  value=""
+                                  onChange={(e) => {
+                                    if (e.target.value) applyPegawaiToRow(idx, e.target.value);
+                                  }}
+                                  className="w-full px-1.5 py-0.5 text-[10px] text-teal-800 bg-teal-50/70 border border-teal-200 rounded cursor-pointer"
+                                >
+                                  <option value="">-- Isi otomatis dari Data Pegawai --</option>
+                                  {[...pegawaiList]
+                                    .sort((a, b) => a.nama.localeCompare(b.nama, 'id'))
+                                    .map((p) => (
+                                      <option key={p.id} value={p.id}>
+                                        {p.nama}{p.jabatan ? ` (${p.jabatan})` : ''}
+                                      </option>
+                                    ))}
+                                </select>
+                              )}
                             </td>
-                            <td className="p-1.5">
+                            <td className="p-1.5 align-top">
                               <input
                                 type="text"
                                 value={row.nipNiy}
@@ -1304,7 +1822,7 @@ export function SkEditorModal({
                                 className="w-full px-2 py-1 text-xs font-mono border border-slate-200 rounded"
                               />
                             </td>
-                            <td className="p-1.5">
+                            <td className="p-1.5 align-top">
                               <input
                                 type="text"
                                 value={row.jabatan}
@@ -1312,7 +1830,7 @@ export function SkEditorModal({
                                 className="w-full px-2 py-1 text-xs border border-slate-200 rounded"
                               />
                             </td>
-                            <td className="p-1.5">
+                            <td className="p-1.5 align-top">
                               <input
                                 type="text"
                                 value={row.keterangan}
@@ -1320,7 +1838,7 @@ export function SkEditorModal({
                                 className="w-full px-2 py-1 text-xs border border-slate-200 rounded"
                               />
                             </td>
-                            <td className="text-center p-1">
+                            <td className="text-center p-1 align-top pt-2">
                               <button
                                 type="button"
                                 onClick={() => removeLampiranRow(1, idx)}

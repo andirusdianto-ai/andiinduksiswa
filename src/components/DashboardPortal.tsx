@@ -1,5 +1,14 @@
 import { useState } from 'react';
-import { ArrowRight, BarChart3, BookOpen, FileSignature, LogOut } from 'lucide-react';
+import {
+  ArrowRight,
+  BarChart3,
+  BookOpen,
+  Database,
+  FileDown,
+  FileSignature,
+  FileSpreadsheet,
+  LogOut,
+} from 'lucide-react';
 import shadowMonarchBg from '../assets/images/shadow_monarch_theme_1798691563984.jpg';
 import { SCHOOL_NAME } from '../lib/constants';
 import { PWAInstallButton } from './PWAInstallButton';
@@ -25,6 +34,8 @@ interface DashboardPortalProps {
   onOpenDashboard3Tahun: () => void;
   onOpenSk: () => void;
   onOpenMaster: () => void;
+  onExportFullExcel?: () => Promise<void>;
+  onExportFullJson?: () => Promise<void>;
   onSignOut: () => void;
 }
 
@@ -46,9 +57,24 @@ export function DashboardPortal({
   onOpenInduk,
   onOpenDashboard3Tahun,
   onOpenSk,
+  onExportFullExcel,
+  onExportFullJson,
   onSignOut,
 }: DashboardPortalProps) {
   const [bgFailed, setBgFailed] = useState(false);
+  const [exportOpen, setExportOpen] = useState(false);
+  const [exporting, setExporting] = useState(false);
+
+  async function runExport(mode: 'excel' | 'json') {
+    setExporting(true);
+    try {
+      if (mode === 'excel') await onExportFullExcel?.();
+      else await onExportFullJson?.();
+      setExportOpen(false);
+    } finally {
+      setExporting(false);
+    }
+  }
 
   return (
     <div className="min-h-screen solo-portal-bg text-slate-100 flex flex-col relative overflow-x-hidden">
@@ -85,6 +111,64 @@ export function DashboardPortal({
         </div>
 
         <div className="flex items-center gap-2.5 shrink-0">
+          {(onExportFullExcel || onExportFullJson) && (
+            <div className="relative">
+              <button
+                type="button"
+                disabled={exporting}
+                onClick={() => setExportOpen((p) => !p)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-emerald-100 hover:text-white bg-emerald-600/35 hover:bg-emerald-500/45 border border-emerald-300/35 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60"
+              >
+                <Database className="w-3.5 h-3.5" />
+                <span className="hidden md:inline">
+                  {exporting ? 'Menyiapkan...' : 'Ekspor Database'}
+                </span>
+              </button>
+              {exportOpen && (
+                <div className="absolute right-0 mt-2 w-72 rounded-xl bg-slate-900/95 backdrop-blur-md border border-white/20 shadow-2xl p-1.5 z-40 space-y-1">
+                  {onExportFullExcel && (
+                    <button
+                      type="button"
+                      disabled={exporting}
+                      onClick={() => void runExport('excel')}
+                      className="w-full text-left px-3 py-2 text-xs text-slate-100 hover:bg-white/10 rounded-lg cursor-pointer flex items-start gap-2.5 disabled:opacity-60"
+                    >
+                      <FileSpreadsheet className="w-4 h-4 shrink-0 mt-0.5 text-emerald-300" />
+                      <span>
+                        <span className="block font-semibold">Excel Lengkap (.xlsx)</span>
+                        <span className="block text-[10px] text-slate-300">
+                          14 sheet: Induk Siswa, Rekap 3 Tahun, Master, Pegawai &amp; SK
+                        </span>
+                      </span>
+                    </button>
+                  )}
+                  {onExportFullJson && (
+                    <button
+                      type="button"
+                      disabled={exporting}
+                      onClick={() => void runExport('json')}
+                      className="w-full text-left px-3 py-2 text-xs text-slate-100 hover:bg-white/10 rounded-lg cursor-pointer flex items-start gap-2.5 disabled:opacity-60"
+                    >
+                      <FileDown className="w-4 h-4 shrink-0 mt-0.5 text-sky-300" />
+                      <span>
+                        <span className="block font-semibold">Backup JSON (.json)</span>
+                        <span className="block text-[10px] text-slate-300">
+                          Seluruh database mentah terstruktur semua modul
+                        </span>
+                      </span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setExportOpen(false)}
+                    className="w-full text-left px-3 py-1.5 text-[11px] text-slate-400 hover:bg-white/5 rounded-lg cursor-pointer"
+                  >
+                    Tutup
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
           {onToggleTheme && (
             <ThemeToggle theme={theme} onToggle={onToggleTheme} variant="glass" />
           )}

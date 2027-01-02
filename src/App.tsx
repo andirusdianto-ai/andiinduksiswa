@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { onAuthStateChanged, signOut, type User } from 'firebase/auth';
 import {
   collection,
+  getDocs,
   limit,
   onSnapshot,
   query,
@@ -27,13 +28,16 @@ import {
 } from './lib/firebase';
 import {
   batchUpdateStudentsInline,
+  bulkImportPegawai,
   bulkImportStudents,
   bulkUpdateKompetensiDasarByJurusan,
   checkUserIsAdminInDb,
   createAcademicYear,
+  createPegawai,
   createStudent,
   deleteAcademicYear,
   deleteAnnualRecap,
+  deletePegawai,
   deleteSkDocument,
   ensureUserProfile,
   fetchAnnualRecaps,
@@ -49,6 +53,7 @@ import {
   saveSkDocument,
   saveSkPendaftarMap,
   updateAcademicYearLabel,
+  updatePegawai,
   updateStudent,
   type SkFormInput,
   type StudentFormInput,
@@ -59,7 +64,21 @@ import {
   loadCachedMasterData,
   normalizeMasterData,
 } from './lib/masterData';
-import { cachePendaftarMap, loadCachedPendaftarMap } from './lib/skAssets';
+import {
+  cachePendaftarMap,
+  loadCachedPendaftarMap,
+  loadCustomPeriodes,
+  loadKopEnabled,
+  loadKopImage,
+  loadStempelEnabled,
+  loadStempelImage,
+  loadTtdEnabled,
+  loadTtdImage,
+} from './lib/skAssets';
+import {
+  exportFullDatabaseExcel,
+  exportFullDatabaseJson,
+} from './lib/fullDatabaseExport';
 import { detectDuplicates } from './lib/duplicates';
 import type {
   AcademicYear,
@@ -71,7 +90,10 @@ import type {
   KeteranganStatus,
   MasterData,
   MasterDataInput,
+  MasterPegawai,
+  MasterPegawaiInput,
   NotificationItem,
+  PerkembanganOverride,
   SkBidang,
   SkDocument,
   SkSetting,
@@ -83,7 +105,7 @@ import { AuthGate } from './components/AuthGate';
 import { DashboardPortal } from './components/DashboardPortal';
 import { BukuIndukView } from './components/BukuIndukView';
 import { Dashboard3TahunView } from './components/Dashboard3TahunView';
-import { MasterDataView } from './components/MasterDataView';
+import { MasterDataView, type MasterSection } from './components/MasterDataView';
 import { SkDashboardView } from './components/SkDashboardView';
 import { AktivitasView } from './components/AktivitasView';
 import { RekapanView } from './components/RekapanView';
@@ -114,6 +136,7 @@ export default function App() {
   const [user, setUser] = useState<User | null>(null);
   const [workspace, setWorkspace] = useState<WorkspaceMode>('portal');
   const [rekapSection, setRekapSection] = useState<'rekap' | 'master'>('rekap');
+  const [masterInitialSection, setMasterInitialSection] = useState<MasterSection>('identitas');
   const [activeTab, setActiveTab] = useState<ActiveTab>('induk');
   const [skSection, setSkSection] = useState<'all' | 'arsip'>('all');
   const [skBidang, setSkBidang] = useState<SkBidang | 'ALL'>('ALL');
@@ -153,6 +176,7 @@ export default function App() {
   const [skDocs, setSkDocs] = useState<SkDocument[]>([]);
   const [skLoading, setSkLoading] = useState(true);
   const [masterData, setMasterData] = useState<MasterDataInput>(() => loadCachedMasterData());
+  const [pegawaiList, setPegawaiList] = useState<MasterPegawai[]>([]);
   const [pendaftarMap, setPendaftarMap] = useState<Record<string, number>>(() => loadCachedPendaftarMap());
 
   const [studentModalOpen, setStudentModalOpen] = useState(false);
@@ -193,6 +217,7 @@ export default function App() {
         setNotifications([]);
         setRecaps([]);
         setSkDocs([]);
+        setPegawaiList([]);
         setSkLoading(false);
         setWorkspace('portal');
         initialNotifLoadedRef.current = false;
@@ -439,6 +464,22 @@ export default function App() {
       }
     );
 
+    const pegawaiCol = collection(db, 'pegawai');
+    const pegawaiQuery = adminFlag
+      ? query(pegawaiCol, limit(300))
+      : query(pegawaiCol, where('ownerId', '==', uid), limit(300));
+    const unsubPegawai = onSnapshot(
+      pegawaiQuery,
+      (snap) => {
+        const rows = snap.docs.map((d) => d.data() as MasterPegawai);
+        rows.sort((a, b) => a.nama.localeCompare(b.nama, 'id'));
+        setPegawaiList(rows);
+      },
+      (err) => {
+        handleFirestoreError(err, OperationType.LIST, 'pegawai');
+      }
+    );
+
     // One-time load for annual recaps archive (quota efficient)
     void fetchAnnualRecaps(adminFlag)
       .then((list) => setRecaps(list))
@@ -452,6 +493,7 @@ export default function App() {
       unsubSk();
       unsubMaster();
       unsubPendaftar();
+      unsubPegawai();
     };
   }, [authReady, uid, adminFlag, hideDefault2027]);
 
@@ -700,6 +742,40 @@ export default function App() {
       if (/^\d{4}$/.test(r.tahunCode)) yearsWithData.add(r.tahunCode);
     }
 
+    const fetchFullExportPayload = async () => {
+      let perkembanganOverrides: PerkembanganOverride[] = [];
+      try {
+        const col = collection(db, 'perkembangan_overrides');
+        const q = adminFlag
+          ? query(col, limit(500))
+          : query(col, where('ownerId', '==', uid), limit(500));
+        const snap = await getDocs(q);
+        perkembanganOverrides = snap.docs.map((d) => d.data() as PerkembanganOverride);
+      } catch (err) {
+        handleFirestoreError(err, OperationType.LIST, 'perkembangan_overrides');
+      }
+
+      return {
+        masterData,
+        academicYears,
+        students,
+        activities,
+        notifications,
+        recaps,
+        pendaftarMap,
+        perkembanganOverrides,
+        pegawaiList,
+        skDocs,
+        customPeriodes: loadCustomPeriodes(),
+        kopEnabled: loadKopEnabled(),
+        kopAvailable: Boolean(loadKopImage()),
+        ttdEnabled: loadTtdEnabled(),
+        ttdAvailable: Boolean(loadTtdImage()),
+        stempelEnabled: loadStempelEnabled(),
+        stempelAvailable: Boolean(loadStempelImage()),
+      };
+    };
+
     return (
       <DashboardPortal
         userDisplayName={user.displayName || user.email || 'Pengguna'}
@@ -731,8 +807,17 @@ export default function App() {
           setWorkspace('sk');
         }}
         onOpenMaster={() => {
+          setMasterInitialSection('identitas');
           setRekapSection('master');
           setWorkspace('dashboard3tahun');
+        }}
+        onExportFullExcel={async () => {
+          const payload = await fetchFullExportPayload();
+          exportFullDatabaseExcel(payload);
+        }}
+        onExportFullJson={async () => {
+          const payload = await fetchFullExportPayload();
+          exportFullDatabaseJson(payload);
         }}
         onSignOut={() => void signOut(auth)}
       />
@@ -844,6 +929,7 @@ export default function App() {
               recaps={recaps}
               masterData={masterData}
               onOpenMasterData={() => {
+                setMasterInitialSection('identitas');
                 setRekapSection('master');
                 setWorkspace('dashboard3tahun');
               }}
@@ -881,7 +967,9 @@ export default function App() {
               academicYears={academicYears}
               students={students}
               pendaftarMap={pendaftarMap}
+              pegawaiList={pegawaiList}
               activeYearCode={activeYearCode}
+              initialSection={masterInitialSection}
               onSaveMaster={async (next) => {
                 const clean = normalizeMasterData(next);
                 setMasterData(clean);
@@ -906,6 +994,27 @@ export default function App() {
                   'info'
                 );
                 return updated;
+              }}
+              onCreatePegawai={async (input: MasterPegawaiInput) => {
+                await createPegawai(input);
+                showToast('Pegawai Ditambahkan', `${input.nama} tersimpan di Data Pegawai.`, 'info');
+              }}
+              onUpdatePegawai={async (id: string, input: MasterPegawaiInput) => {
+                await updatePegawai(id, input);
+                showToast('Pegawai Diperbarui', `${input.nama} berhasil diperbarui.`, 'info');
+              }}
+              onDeletePegawai={async (id: string) => {
+                await deletePegawai(id);
+                showToast('Pegawai Dihapus', 'Data pegawai telah dihapus dari master.', 'info');
+              }}
+              onBulkImportPegawai={async (rows: MasterPegawaiInput[]) => {
+                const count = await bulkImportPegawai(rows);
+                showToast(
+                  'Impor Pegawai Berhasil',
+                  `${count} data pegawai berhasil diimpor ke Data Master.`,
+                  'info'
+                );
+                return count;
               }}
               onAddYear={async (code) => {
                 const created = await createAcademicYear(code);
@@ -1101,6 +1210,17 @@ export default function App() {
             ownerUid={uid}
             savedDocs={skDocs}
             loading={skLoading}
+            masterData={masterData}
+            pegawaiList={pegawaiList}
+            onOpenMasterPegawai={() => {
+              setMasterInitialSection('pegawai');
+              setRekapSection('master');
+              setWorkspace('dashboard3tahun');
+            }}
+            onCreatePegawai={async (input: MasterPegawaiInput) => {
+              await createPegawai(input);
+              showToast('Pegawai Ditambahkan', `${input.nama} tersimpan di Data Pegawai.`, 'info');
+            }}
             onSaveSk={handleSaveSk}
             onDeleteSk={handleDeleteSk}
             section={skSection}
@@ -1255,6 +1375,7 @@ export default function App() {
           <button
             type="button"
             onClick={() => {
+              setMasterInitialSection('identitas');
               setRekapSection('master');
               setWorkspace('dashboard3tahun');
             }}
@@ -1322,6 +1443,7 @@ export default function App() {
         <button
           type="button"
           onClick={() => {
+            setMasterInitialSection('identitas');
             setRekapSection('master');
             setWorkspace('dashboard3tahun');
           }}

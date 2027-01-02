@@ -622,6 +622,31 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "MasterPegawai": {
+      "title": "MasterPegawai",
+      "description": "Data master pegawai / guru / tenaga kependidikan SMK Sabilillah yang digunakan otomatis pada Lampiran I SK.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "nama": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "nipNiy": { "type": "string", "maxLength": 60 },
+        "jabatan": { "type": "string", "maxLength": 120 },
+        "keterangan": { "type": "string", "maxLength": 250 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "nama",
+        "nipNiy",
+        "jabatan",
+        "keterangan",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -664,6 +689,10 @@
     "/perkembangan_overrides/{overrideId}": {
       "schema": { "$ref": "#/entities/PerkembanganOverride" },
       "description": "Koreksi manual per sel (tingkat, jurusan, rombel, tahun ajaran) untuk tabel Kelas 1, Kelas 2, dan Kelas 3."
+    },
+    "/pegawai/{pegawaiId}": {
+      "schema": { "$ref": "#/entities/MasterPegawai" },
+      "description": "Data master pegawai / guru SMK Sabilillah untuk pengisian otomatis Lampiran I SK."
     }
   }
 }

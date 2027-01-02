@@ -175,7 +175,7 @@ function buildStatFromGroup(
     count: group.length,
     lastStudentId: maxUrutStudent.id,
     lastNo: maxUrutStudent.no > 0 ? maxUrutStudent.no : maxNo > 0 ? maxNo : null,
-    nextNo: Math.max(maxNo + 1, fallbackNextNo),
+    nextNo: maxNo > 0 ? maxNo + 1 : fallbackNextNo,
     lastNoUrut: maxUrutVal > 0 ? String(maxUrutVal) : maxUrutStudent.noUrutSiswa,
     nextNoUrut: String(nextUrutVal),
     lastKodeJurusan: maxKodeVal > 0 ? String(maxKodeVal) : maxUrutStudent.kodeJurusan,
@@ -250,7 +250,7 @@ export function computeNumberingSummary(yearStudents: Student[]): NumberingSumma
     const stat = buildStatFromGroup(
       group,
       jMeta.defaultKompetensi,
-      globalNextNo,
+      1,
       localMaxUrut > 0 ? localMaxUrut + 1 : globalNextUrutNum,
       localMaxKode > 0 ? localMaxKode + 1 : globalNextKodeNum
     );
@@ -288,7 +288,7 @@ export function computeNumberingSummary(yearStudents: Student[]): NumberingSumma
       const stat = buildStatFromGroup(
         group,
         kd,
-        globalNextNo,
+        1,
         localMaxUrut > 0 ? localMaxUrut + 1 : globalNextUrutNum,
         localMaxKode > 0 ? localMaxKode + 1 : globalNextKodeNum
       );

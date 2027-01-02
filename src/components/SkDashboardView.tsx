@@ -2,7 +2,9 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { collection, limit, onSnapshot, query, where } from 'firebase/firestore';
 import {
   CalendarPlus,
+  Database,
   FileDown,
+  FileSpreadsheet,
   FileText,
   ImagePlus,
   Pencil,
@@ -11,7 +13,16 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import type { SkBidang, SkDocument, SkPeriode, SkSetting, SkTemplate } from '../types/induk';
+import type {
+  MasterDataInput,
+  MasterPegawai,
+  MasterPegawaiInput,
+  SkBidang,
+  SkDocument,
+  SkPeriode,
+  SkSetting,
+  SkTemplate,
+} from '../types/induk';
 import { formatShortDateID } from '../lib/constants';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
 import {
@@ -43,6 +54,10 @@ import {
 } from '../lib/skAssets';
 import { exportSkDaftarArsipPDF, exportSkToPDF } from '../lib/skPdfExport';
 import {
+  exportSkDatabaseExcel,
+  exportSkDatabaseJson,
+} from '../lib/skDatabaseExport';
+import {
   buildDefaultDraftFromTemplate,
   parseLampiranJson,
   SK_BIDANG_META,
@@ -56,6 +71,10 @@ interface SkDashboardViewProps {
   ownerUid?: string | null;
   savedDocs: SkDocument[];
   loading: boolean;
+  masterData?: MasterDataInput;
+  pegawaiList?: MasterPegawai[];
+  onOpenMasterPegawai?: () => void;
+  onCreatePegawai?: (input: MasterPegawaiInput) => Promise<void>;
   onSaveSk: (draft: SkFormInput) => Promise<void>;
   onDeleteSk: (skId: string) => Promise<void>;
   section?: 'all' | 'arsip';
@@ -67,6 +86,10 @@ export function SkDashboardView({
   ownerUid,
   savedDocs,
   loading,
+  masterData,
+  pegawaiList = [],
+  onOpenMasterPegawai,
+  onCreatePegawai,
   onSaveSk,
   onDeleteSk,
   section = 'all',
@@ -97,6 +120,7 @@ export function SkDashboardView({
   const kopInputRef = useRef<HTMLInputElement | null>(null);
 
   const [printMenuOpen, setPrintMenuOpen] = useState(false);
+  const [exportMenuOpen, setExportMenuOpen] = useState(false);
   const [editorOpen, setEditorOpen] = useState(false);
   const [editorDraft, setEditorDraft] = useState<SkFormInput | null>(null);
   const [editorRegulasi, setEditorRegulasi] = useState<string | undefined>(undefined);
@@ -383,6 +407,31 @@ export function SkDashboardView({
     setPrintMenuOpen(false);
   }
 
+  function buildDatabaseExportPayload() {
+    return {
+      savedDocs,
+      pegawaiList,
+      masterData,
+      customPeriodes,
+      kopEnabled,
+      kopAvailable: Boolean(kopImage),
+      ttdEnabled,
+      ttdAvailable: Boolean(ttdImage),
+      stempelEnabled,
+      stempelAvailable: Boolean(stempelImage),
+    };
+  }
+
+  function handleExportDatabaseExcel() {
+    exportSkDatabaseExcel(buildDatabaseExportPayload());
+    setExportMenuOpen(false);
+  }
+
+  function handleExportDatabaseJson() {
+    exportSkDatabaseJson(buildDatabaseExportPayload());
+    setExportMenuOpen(false);
+  }
+
   const groupedTemplates = useMemo(() => {
     return SK_BIDANG_ORDER.map((bidang) => ({
       bidang,
@@ -422,7 +471,61 @@ export function SkDashboardView({
             <div className="relative">
               <button
                 type="button"
-                onClick={() => setPrintMenuOpen((prev) => !prev)}
+                onClick={() => {
+                  setExportMenuOpen((prev) => !prev);
+                  setPrintMenuOpen(false);
+                }}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-[#0F766E] hover:bg-teal-800 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
+              >
+                <Database className="w-4 h-4" />
+                Ekspor Database SK
+              </button>
+              {exportMenuOpen && (
+                <div className="absolute right-0 mt-1.5 w-72 bg-white border border-slate-200 rounded-xl shadow-lg p-1.5 z-20 space-y-1">
+                  <button
+                    type="button"
+                    onClick={handleExportDatabaseExcel}
+                    className="w-full text-left px-3 py-2 text-xs font-medium text-slate-800 hover:bg-teal-50 hover:text-[#0F766E] rounded-lg cursor-pointer flex items-start gap-2"
+                  >
+                    <FileSpreadsheet className="w-4 h-4 shrink-0 mt-0.5 text-emerald-700" />
+                    <span>
+                      <span className="block font-semibold">Unduh Excel Lengkap (.xlsx)</span>
+                      <span className="block text-[10px] text-slate-500">
+                        7 sheet: Ringkasan, Arsip SK ({savedDocs.length}), Lampiran I &amp; II, Pegawai ({pegawaiList.length}), Template ({SK_TEMPLATES.length}), Pengaturan
+                      </span>
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleExportDatabaseJson}
+                    className="w-full text-left px-3 py-2 text-xs font-medium text-slate-800 hover:bg-teal-50 hover:text-[#0F766E] rounded-lg cursor-pointer flex items-start gap-2"
+                  >
+                    <FileDown className="w-4 h-4 shrink-0 mt-0.5 text-blue-700" />
+                    <span>
+                      <span className="block font-semibold">Unduh Backup JSON (.json)</span>
+                      <span className="block text-[10px] text-slate-500">
+                        Seluruh database mentah SK, pegawai &amp; template
+                      </span>
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setExportMenuOpen(false)}
+                    className="w-full text-left px-3 py-1.5 text-[11px] text-slate-500 hover:bg-slate-50 rounded-lg cursor-pointer"
+                  >
+                    Tutup Menu
+                  </button>
+                </div>
+              )}
+            </div>
+
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => {
+                  setPrintMenuOpen((prev) => !prev);
+                  setExportMenuOpen(false);
+                }}
                 className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-slate-900 bg-[#FFEB3B] hover:bg-yellow-400 border border-amber-400 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
               >
                 <Printer className="w-4 h-4" />
@@ -467,19 +570,27 @@ export function SkDashboardView({
           </div>
           <div>
             <div className="text-slate-500">Kurikulum</div>
-            <div className="text-lg font-bold font-mono tabular-nums text-[#1E40AF]">6</div>
+            <div className="text-lg font-bold font-mono tabular-nums text-[#1E40AF]">
+              {SK_TEMPLATES.filter((t) => t.bidang === 'kurikulum').length}
+            </div>
           </div>
           <div>
             <div className="text-slate-500">Kesiswaan &amp; Aman</div>
-            <div className="text-lg font-bold font-mono tabular-nums text-[#0F766E]">5</div>
+            <div className="text-lg font-bold font-mono tabular-nums text-[#0F766E]">
+              {SK_TEMPLATES.filter((t) => t.bidang === 'kesiswaan').length}
+            </div>
           </div>
           <div>
             <div className="text-slate-500">Manajemen &amp; BOSP</div>
-            <div className="text-lg font-bold font-mono tabular-nums text-amber-700">5</div>
+            <div className="text-lg font-bold font-mono tabular-nums text-amber-700">
+              {SK_TEMPLATES.filter((t) => t.bidang === 'manajemen').length}
+            </div>
           </div>
           <div>
             <div className="text-slate-500">Kepegawaian Yayasan</div>
-            <div className="text-lg font-bold font-mono tabular-nums text-slate-800">2</div>
+            <div className="text-lg font-bold font-mono tabular-nums text-slate-800">
+              {SK_TEMPLATES.filter((t) => t.bidang === 'kepegawaian').length}
+            </div>
           </div>
           <div>
             <div className="text-slate-500">Arsip / Diterbitkan</div>
@@ -920,6 +1031,9 @@ export function SkDashboardView({
         stempelImage={stempelImage}
         stempelEnabled={stempelEnabled}
         customPeriodes={customPeriodes}
+        pegawaiList={pegawaiList}
+        onOpenMasterPegawai={onOpenMasterPegawai}
+        onCreatePegawai={onCreatePegawai}
         onKopChange={(img, enabled) => {
           setKopImage(img);
           setKopEnabled(enabled);
